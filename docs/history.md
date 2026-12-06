@@ -1227,6 +1227,30 @@ androidComponents { onVariants(selector().all()) { variant ->
 
 ---
 
+## 2026-12-07 新增设置页（主题 / 宫格列数 / 隐私 / 关于）
+
+**背景（用户要求）**：开发一个设置页。确认范围为「显示 + 隐私 + 关于」，入口放在主界面标题栏「⋯」溢出菜单。
+
+**实现**：
+
+- 新增 `main-ui` 的 `GallerySettings`：SharedPreferences 文件 `gallery_settings`，键 `theme_mode`（`system` / `light` / `dark`）与 `grid_columns`（3 / 4 / 5）；缺省 / 非法值分别回退「跟随系统」与 4 列，旧版本无该文件、默认值即改动前行为，无需迁移；
+- 新增 `main` 的 `SettingsActivity`：普通 toolbar + 滚动三组卡片；主题选择经 `AppCompatDelegate.setDefaultNightMode` 生效（会重建 Activity），冷启动由 `GalleryApp.onCreate()` 应用；宫格列数由 `PhotosFragment.onResume`、`AlbumDetailActivity`、`RecentlyDeletedActivity`、`ImagePickerActivity` 读取；
+- `menu_main.xml` 新增 `action_settings`（`showAsAction=never`），多选态隐藏；溢出图标改为自绘 `ic_more_vert`，由 `MainActivity.applyMenuIconTint()` 随标题栏三态重新着色（否则照片页上划后深色图标压进深色遮罩看不见）；
+- 隐私政策弹窗逻辑从 `PrivacyActivity` 抽成 `PrivacyPolicyDialog`，首启页与设置页共用；
+- 顺带修正 `PrivacyActivity` / `RecentlyDeletedActivity` 的系统栏图标：改为按实际底色 `ThemeUtils.applySystemBarAppearance`，不再固定「浅底深图标」（应用内深色模式暴露了该问题）。
+
+**真机验证（Redmi 25053RT47C / Android 17 / SDK 37 / 1280×2772）**：
+
+- 照片页与相册页普通态「⋯」→「设置」均可进入；多选态溢出入口消失；
+- 设置页三组显示正确：主题「跟随系统」、宫格「4 列」、版本「1.0.0.0」；
+- 主题切「深色」：设置页与主界面 chrome 取色 `(28,27,31)`，状态栏/导航栏图标转浅色；切回「浅色」正常；`am force-stop` 后冷启动仍为深色；
+- 宫格列数切 3：返回照片页首行格子变为 3 个（bounds 宽约 425px，`0/429/855` 起始），冷启动仍保持 3 列；已恢复为 4 列；
+- 隐私政策弹窗从设置页打开正常（标题 + 可滚动正文 + 关闭按钮）；权限管理跳转 MIUI 应用信息页（`com.miui.securitycenter`）；
+- 照片页上划后溢出图标为白色可见；`logcat -b crash` 无 `com.senk.gallery`；
+- `run-as` 读取 `shared_prefs/gallery_settings.xml` 为 `theme_mode=system`、`grid_columns=4`（验证后已恢复默认）。
+
+**门禁**：`:main:assembleArm64Debug` BUILD SUCCESSFUL；单元测试 **50/50**（设置页新增 `GallerySettingsTest` 5 个；同时包含主线智能分类的 20 个测试）；lint **0 error / 3 warning**（与基线同）；颜色校验 31 色成对、无悬空引用。
+
 ## 2026-12-07 智能分类（端侧 AI）
 
 **背景（用户要求）**：相册页新增「智能分类」组，有分类结果时显示；使用端侧 AI 模型。
@@ -1261,3 +1285,30 @@ androidComponents { onVariants(selector().all()) { variant ->
 - **仍未验证**：分类准确率（无标注样本集，DB 内可见个别标签误判，如 `Dress`→建筑、`Glasses`→人物）、无 GMS/其它 ROM/ABI、空库时隐藏分区的运行时表现（代码路径 `counts.isEmpty()` 已保证）、首次同意前不初始化（Manifest 已静态复核 Provider 0 处）、功耗/温度。列入 [backlog](backlog.md) 待验证，不写成已通过。
 
 **已知限制**：只对照片、只在前台扫描；首次大库需数分钟；类别计数在下一轮 prune 前可能短暂偏大；无手动纠正/反馈；选图页/添加到页不把智能类别作为来源；ML Kit 会发送匿名指标。
+
+
+---
+
+## 2026-12-07 同步主线（智能分类）并增加智能分类开关
+
+**背景（用户要求）**：同步主线代码，并给智能分类增加开关。
+
+**同步**：主线 `7da3134 feat(core-data): 相册页智能分类（端侧 ML Kit）` 已包含完整端侧分类链路与相册页分区。本地设置页分支（`feat(ui): 设置页…`）rebase 到该提交上；冲突集中在 `docs/backlog.md` / `docs/history.md` / `docs/ui-guide.md` / `docs/verification.md`，按「两份内容都保留 + 测试/颜色计数取合并后值」解决：设置页分区与智能分类分区并列，单测 45 → 51，颜色 31 → 33（新增两个开关 ColorStateList）。
+
+**实现**：
+
+- `GallerySettings` 新增 `smart_classify_enabled`（缺省 **true**，保持主线行为）与 `shouldRunSmartClassify(enabled, hasMediaPermission)` 纯函数，统一「开关 + 媒体权限」门控；
+- 设置页「显示」组新增 `MaterialSwitch`：标题「智能分类」+ 说明「在相册页按照片内容自动分类（设备本地处理）」；整行可点，开关切换即写入 prefs。轨道/拇指用 `settings_switch_track` / `settings_switch_thumb` 两个 ColorStateList（品牌主色 + 分隔线色 + 主色内容色），深浅色自动适配；
+- `MainActivity`：`onStart` 与权限授予回调改用 `shouldRunSmartClassify` 门控；`onResume` 检测开关变化——关闭时 `SmartClassifyManager.pause()`、开启时按权限重启扫描，并刷新相册页分区；
+- `AlbumsFragment`：开关关闭时完整刷新不查询 `CATEGORY_SMART`、分类批次通知只清空分区（不重查）；重新打开后按最近一次分类结果恢复显示；
+- 隐私政策在「照片与视频」段落补充「可在设置页的『智能分类』开关中随时关闭」。
+
+**真机验证（Redmi 25053RT47C / Android 17 / SDK 37 / 1280×2772）**：
+
+- 默认开关打开：相册页「智能分类」分区与 8 个类别正常显示；设置页开关为选中态（截图确认蓝色轨道 + 白色拇指）；
+- 关闭：`gallery_settings.xml` 写入 `smart_classify_enabled=false`；返回相册页后「智能分类」标题与卡片消失；`logcat -s SmartClassify` 不再出现新的 `scan start`；
+- 关闭状态 `am force-stop` 冷启动：相册页仍无智能分类分区，`SmartClassify` 日志为空（未初始化/未扫描）；
+- 重新打开：分类分区立即恢复（复用已有分类库），日志出现 `scan start: candidates=250, pending=0`（不重复识别）；
+- `adb logcat -d -b crash | grep senk` 无本应用记录。
+
+**门禁**：`:main:assembleArm64Debug` BUILD SUCCESSFUL；单元测试 **51/51**（新增 `GallerySettingsTest` 的门控用例，设置页测试共 6 个）；lint **0 error / 3 warning**；颜色校验 **33 色成对**、无悬空引用。

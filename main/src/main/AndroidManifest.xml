@@ -66,6 +66,15 @@
             android:windowSoftInputMode="adjustResize" />
 
         <!--
+          设置页：主题 / 宫格列数 / 隐私政策 / 权限入口 / 版本。
+          只从 MainActivity 标题栏溢出菜单进入，exported=false。
+        -->
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Gallery" />
+
+        <!--
           外部调用唯一入口（选图 / 看大图）。
 
           设计：本 Activity 无可见界面（透明窗口），只负责

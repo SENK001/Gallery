@@ -1,6 +1,7 @@
 package com.senk.gallery
 
 import android.app.Application
+import com.senk.gallery.ui.GallerySettings
 
 /**
  * 应用入口。
@@ -14,6 +15,10 @@ import android.app.Application
  * 首启流程由 `PrivacyActivity`（LAUNCHER）把关：未同意不进入主界面。
  * 同意状态由 `com.senk.gallery.ui.PrivacyPrefs` 持久化。
  *
+ * 主题：设置页可切换「跟随系统 / 浅色 / 深色」，持久化在 `GallerySettings`。
+ * 这里在 Activity 创建前应用一次，保证冷启动直接使用用户选择的主题
+ * （否则首帧会先按系统主题渲染、再被重建纠正）。
+ *
  * 早期实现曾在 `onCreate` 里直接 `SDKInitializer.setAgreePrivacy(this, true)` +
  * `initialize(this)`，有两个问题：
  *
@@ -23,4 +28,11 @@ import android.app.Application
  *    而**永远不会执行** —— SDK 退回默认的 GCJ-02，而送入的却是 BD09LL 坐标，
  *    地图与逆地理编码结果整体偏移。初始化点唯一化后该问题不复存在。
  */
-class GalleryApp : Application()
+class GalleryApp : Application() {
+
+    override fun onCreate() {
+        super.onCreate()
+        // 在任何 Activity 创建前应用用户选择的主题；未设置时等价于「跟随系统」。
+        GallerySettings.applyNightMode(this)
+    }
+}

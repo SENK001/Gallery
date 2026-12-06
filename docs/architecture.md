@@ -28,7 +28,7 @@ main (:main, 应用壳)                        namespace com.senk.gallery
 
 | 模块 | 职责 | 关键内容 |
 |---|---|---|
-| `main` | 应用壳、打包入口、**唯一外部入口** | `PrivacyActivity`（LAUNCHER）、`MainActivity`（exported=false）、`ExternalEntryActivity`（exported=true，外部选图/大图路由）、`MainPagerAdapter`、`GalleryApp`、权限流程、底部胶囊导航、AK/签名的 `build.gradle` 注入；`src/debug` 有外部调用测试壳 `ExternalClientDebugActivity`（release 不含） |
+| `main` | 应用壳、打包入口、**唯一外部入口** | `PrivacyActivity`（LAUNCHER）、`MainActivity`（exported=false）、`SettingsActivity`（设置页：主题 / 宫格列数 / 智能分类开关 / 隐私 / 关于）、`ExternalEntryActivity`（exported=true，外部选图/大图路由）、`MainPagerAdapter`、`GalleryApp`、`PrivacyPolicyDialog`、权限流程、底部胶囊导航、AK/签名的 `build.gradle` 注入；`src/debug` 有外部调用测试壳 `ExternalClientDebugActivity`（release 不含） |
 | `main-ui` | 全部业务界面与 GL 组件 | `PhotosFragment` / `AlbumsFragment` / `AlbumDetailActivity` / `ViewerActivity` / `VideoPlayerActivity` / `PhotoMapActivity`；`ui/grid/*`（View 宫格、分页、缩略图缓存）、`ui/selection/*`（多选状态与动作）、`ui/picker/ImagePickerActivity`（选图页）、`ui/addto/AddToAlbumActivity`（添加到目标选择）；`ui/gl/*`（查看器/视频自绘）；主题（`ThemeUtils`、`values*/styles.xml`）、`BaiduMapSdk` 等地图支撑 |
 | `core-data` | 数据层（见 [数据层](data-layer.md)） | `GalleryProvider`（Manifest 注册，exported=false）、`GalleryContract`、`MediaStoreFetcher`、`AlbumResolver`、`ExifFetcher`、`XmpParser`、`GalleryCursorReader`、`CustomAlbumStore`（自建相册持久化）、`FavoriteStore` + `FavoriteDb`（自建收藏库，**SQLite**）、`SmartClassifyStore` + `SmartClassifyDb`（智能分类结果，**SQLite**）、`SmartClassifyManager`（端侧模型扫描）、`MediaWriter`（复制写入）、`ExternalMediaProvider`（选图结果代理）；entity/pojo |
 | `common-util` | 无业务依赖的小工具 | `BitmapUtils`、`DisplayUtils`、`DateFormats`、`FileSizeUtils`、`CoordConverter`、`SystemBarUtils` |
@@ -38,7 +38,7 @@ main (:main, 应用壳)                        namespace com.senk.gallery
 
 各模块 Manifest 要点：
 
-- `main`：`PrivacyActivity` 为 LAUNCHER 且 `exported=true`；`MainActivity` `exported=false`（杜绝绕过同意页直接调起）；`ExternalEntryActivity` `exported=true`，`PICK_IMAGE` 与 `VIEW_IMAGE` **分成两个 intent-filter**（后者声明 `content`/`file` scheme + host + mimeType，见 §7）；媒体/位置权限声明（`READ_MEDIA_IMAGES`、`READ_MEDIA_VIDEO`、`READ_MEDIA_VISUAL_USER_SELECTED`、`ACCESS_MEDIA_LOCATION`）与百度 AK 的 `meta-data`。
+- `main`：`PrivacyActivity` 为 LAUNCHER 且 `exported=true`；`MainActivity` `exported=false`（杜绝绕过同意页直接调起）；`SettingsActivity` `exported=false`（只从标题栏溢出菜单进入）；`ExternalEntryActivity` `exported=true`，`PICK_IMAGE` 与 `VIEW_IMAGE` **分成两个 intent-filter**（后者声明 `content`/`file` scheme + host + mimeType，见 §7）；媒体/位置权限声明（`READ_MEDIA_IMAGES`、`READ_MEDIA_VIDEO`、`READ_MEDIA_VISUAL_USER_SELECTED`、`ACCESS_MEDIA_LOCATION`）与百度 AK 的 `meta-data`。
 - `main-ui`：各 Activity 均 `exported=false`（`ImagePickerActivity` / `AddToAlbumActivity` 由外部路由或内部调用启动）；`VideoPlayerActivity` 与选图/添加到页声明 `configChanges`；`<queries>` 声明高德/百度/腾讯/Google 地图包名（供导航检测）。
 - `core-data`：`GalleryProvider`（`authorities=com.senk.gallery.data.provider`，`exported=false`）；`ExternalMediaProvider`（`authorities=com.senk.gallery.external`，`exported=false` + `grantUriPermissions=true`，只允许拿到临时授权的调用方按 id 读取单条媒体）。
 
@@ -83,6 +83,7 @@ PrivacyActivity（LAUNCHER，首启同意页，全屏页）
                 │   ├─ PhotosFragment   照片页：View 宫格（铺满式）+ 多选动作栏
                 │   └─ AlbumsFragment   相册页：常用 / 智能分类 / 我的相册 / 更多
                 ├─ 底部悬浮胶囊导航（MaterialCardView，覆盖层）
+                ├─ SettingsActivity  设置（标题栏「⋯」溢出菜单进入：主题 / 宫格列数 / 智能分类开关 / 隐私 / 关于）
                 ├─ RecentlyDeletedActivity  最近删除（回收站：恢复 / 彻底删除 / 清空）
                 ├─ AlbumDetailActivity  相册内容（同一套 View 宫格 + 多选）
                 │     └→ ViewerActivity（GL 查看器）
@@ -105,7 +106,7 @@ PhotosFragment / AlbumDetailActivity 多选动作栏
 - `ViewerActivity` 的左右翻页以「进入时的相册内容列表」为数据源，翻到边界即止；外部大图模式用调用方传入的 URI 列表，不查询媒体库。
 - `VideoPlayerActivity` 可被查看器的视频条目打开；播放器内无「下一个视频」概念。
 - `PhotoMapActivity` 只能从查看器详情面板的地图卡片进入（EXIF 含定位时）。
-- 权限流程与隐私同意状态见 [界面与交互](ui-guide.md)；隐私同意状态由 `PrivacyPrefs`（`main-ui`）在进程内缓存并持久化到 SharedPreferences。
+- 权限流程与隐私同意状态见 [界面与交互](ui-guide.md)；隐私同意状态由 `PrivacyPrefs`（`main-ui`）在进程内缓存并持久化到 SharedPreferences。应用设置（主题模式、宫格列数、智能分类开关）由 `GallerySettings`（`main-ui`）持久化到 `gallery_settings`；主题经 `AppCompatDelegate` 生效，宫格列数由各宫格宿主读取，智能分类开关由 `MainActivity` / `AlbumsFragment` 读取，见 [界面与交互 §18](ui-guide.md)。
 
 ## 5. GL 自绘的范围
 
@@ -141,4 +142,4 @@ PhotosFragment / AlbumDetailActivity 多选动作栏
 8. **隐私合规**：未同意政策不进入主界面、不初始化三方 SDK；`MainActivity` 不可被外部直接调起。ML Kit 自带的 `MlKitInitProvider` 会在进程启动时自动初始化，已在 `main` Manifest 用 `tools:node="remove"` 移除；改为同意并授予媒体权限后、首次扫描时调用 `MlKit.initialize()`（见 `MlKitSmartImageLabeler`）。
 9. **外部调用**：`ExternalEntryActivity` 是唯一的 `exported=true` 入口，负责隐私同意与权限校验；`VIEW_IMAGE` 的 intent-filter 必须声明 `scheme(content/file) + host + mimeType`，否则带 data 的隐式 Intent 无法匹配（已在 Manifest 中配置，改动时不要合并回 PICK_IMAGE 的 filter）；选图结果只返回本应用代理 URI，并按调用方逐个临时授权。[外部调用 API](external-api.md)
 10. **多选状态**：`SelectionState` 只保存媒体 id（不持有 `MediaItem`），分页/刷新后按 id 匹配；照片页、相册详情页、选图页共用；`MediaGridView` 在多选态内自行 toggle，宿主只监听 `onSelectionChanged`。
-11. **智能分类**：只对照片、只在前台扫描、隐私同意后才初始化端侧模型（Manifest 移除 ML Kit 自动初始化 Provider，首次扫描手动 `MlKit.initialize()`）；结果写入应用私有 SQLite，变化通知走 `SmartClassifyManager.changes` 而不是 Provider 根 URI；Provider 新契约是 `albums?category=smart` 与 `albums/smart/{category}`。[数据层](data-layer.md)
+11. **智能分类**：只对照片、只在前台扫描、隐私同意后才初始化端侧模型（Manifest 移除 ML Kit 自动初始化 Provider，首次扫描手动 `MlKit.initialize()`）；结果写入应用私有 SQLite，变化通知走 `SmartClassifyManager.changes` 而不是 Provider 根 URI；Provider 新契约是 `albums?category=smart` 与 `albums/smart/{category}`。设置页「智能分类」开关关闭时 `MainActivity` 不启动扫描、`AlbumsFragment` 不查询/显示分类分区（已产生的分类结果保留，重新打开后增量继续）。[数据层](data-layer.md)

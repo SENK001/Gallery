@@ -31,6 +31,7 @@ import com.senk.gallery.data.provider.GalleryContract
 import com.senk.gallery.data.provider.GalleryCursorReader
 import com.senk.gallery.external.GalleryExternal
 import com.senk.gallery.ui.AlbumListAdapter
+import com.senk.gallery.ui.GallerySettings
 import com.senk.gallery.ui.MediaQuery
 import com.senk.gallery.ui.R
 import com.senk.gallery.ui.grid.MediaGridView
@@ -257,7 +258,7 @@ class ImagePickerActivity : AppCompatActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT,
             )
-            columns = COLUMNS
+            columns = GallerySettings.gridColumns(this@ImagePickerActivity)
             // 空态文案随数据源切换（照片 / 某相册内容）
             setEmptyText(getString(R.string.picker_photos_empty))
             onItemClick = { item ->
@@ -558,7 +559,6 @@ class ImagePickerActivity : AppCompatActivity() {
 
         private const val TAB_PHOTOS = 0
         private const val TAB_ALBUMS = 1
-        private const val COLUMNS = 4
         private const val PAGE_SIZE = MediaPager.DEFAULT_PAGE_SIZE
 
         /**

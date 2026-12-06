@@ -1224,3 +1224,40 @@ androidComponents { onVariants(selector().all()) { variant ->
 - 位移最大 1602px < 一屏 2772px（公式上限为一屏）；
 - 相册页、正常滚动/点击/多选刷选回归正常；无崩溃。
 - 门禁：Debug/Release 构建、单测 25/25、lint 0 error/3 warning、颜色校验 31 色成对。
+
+---
+
+## 2026-12-07 智能分类（端侧 AI）
+
+**背景（用户要求）**：相册页新增「智能分类」组，有分类结果时显示；使用端侧 AI 模型。
+
+**实现**：
+
+- 数据层 `core-data` 新增 `smart/*`：`SmartClassifyDb`（SQLite `gallery_smart_classify.db`）、`SmartClassifyStore`、`SmartClassifyManager`、`SmartCategory`（8 类精确标签映射）、`SmartClassifyPlanner`（纯函数增量计划）、`SmartImageLabeler` + `MlKitSmartImageLabeler`。
+- Provider 新增 `category=smart` 与 `albums/smart/{category}`；`AlbumResolver` 用分类库组装类别行/内容，内容查询与收藏共用「>900 条内存分页」路径；`MediaSet.TYPE_SMART` + `SmartAlbum`。
+- 扫描只在 `MainActivity` 前台且媒体权限已授予时进行（`onStart`/`onStop`），只处理照片；`loadThumbnail(320×320)` → ML Kit → 最高置信度标签精确映射；`date_modified` 增量、每轮 `pruneNotIn` 清理已删除、每 20 条事务落盘、30ms 节流；进度用进程内 `SharedFlow`，**不 notify 根 URI**，照片页不回顶。
+- UI：`AlbumsFragment` 在「常用」之后、「我的相册」之前插入「智能分类」分区（仅非空类别）；卡片复用三列宫格卡；分类变化只重查 `CATEGORY_SMART`（避免「更多」分区全量 bucket 扫描），`refresh()` 增加 `refreshPending`/`smartRefreshPending` 防丢最后一批；`AlbumDetailActivity` 新增 smart 路由；分类库排除在自动备份/设备迁移外。
+- 隐私/许可：ML Kit 只在隐私同意后的 `MainActivity` 初始化；模型 bundled、推理本地；**移除 ML Kit 自带的 `MlKitInitProvider`**（否则进程启动即初始化三方 SDK），改为首次扫描手动 `MlKit.initialize()`；隐私政策与 `THIRD_PARTY_NOTICES.md` 增加端侧分类说明与 ML Kit 匿名指标披露。顺手修正隐私政策中「收藏写回系统媒体库」的过期表述（实际是应用内自建 SQLite 库）。
+
+**端侧引擎评估（ML Kit vs TFLite）**：
+
+| 项 | ML Kit `image-labeling:17.0.9` | TFLite / LiteRT |
+|---|---|---|
+| 模型方式 | bundled（AAR 2,487,304B + 内置模型 3,042,638B） | 需自备 `.tflite` + 标签；TF Hub MobileNetV3-Small float 模型 10,221,882B、内嵌 `labels.txt` 10,484B |
+| 运行时 | AAR 内含 `libmlkitcommonpipeline.so` 10,989,136B（arm64） | `org.tensorflow:tensorflow-lite:2.17.0` 是 relocation POM（指向 `com.google.ai.edge.litert:litert`）；可用 `2.16.1` AAR 6,230,530B 或 LiteRT 1.0.1 AAR 6,487,444B |
+| APK 增量 | arm64 Debug clean build 41,107,944 → 57,703,414B，**+16,595,470B（约 16.6MB）** | 运行时 + float 模型估算约 +16MB（与 ML Kit 相近）；量化模型可更小，但本次未取得/验证 |
+| 标签覆盖 | 内置 400 标签直接覆盖 8 类（`Person` / `Hot dog` / `Screenshot` 等） | ImageNet 1001 标签需另建精确映射与预处理 |
+| 隐私/许可 | Google 专有，会发送匿名性能/使用指标（不含照片） | Apache-2.0 运行时、无指标；模型许可需核验 |
+| 准确率 | 基础链路已真机验证；准确率未测（无标注样本集） | 未测（无设备） |
+
+**选择**：按方案既定回退规则选 **ML Kit**。原因：TFLite 在可用模型下体积与 ML Kit 相近、没有准确率证据、需要额外预处理/标签映射；ML Kit 内置标签表与本项目 8 类直接对应且已构建通过。TFLite 不再作为本次交付依赖；`SmartImageLabeler` 抽象保留，后续若采用量化模型并在真机通过准确率/体积门槛，可替换适配器。
+
+**门禁与验证**：
+
+- `:main:assembleArm64Debug` 通过；`core-data:testDebugUnitTest` 新增 `SmartCategoryTest` 15 + `SmartClassifyPlannerTest` 5，全量 **45/45** 通过；
+- `:main:lintArm64Debug` 0 error / 3 warning（离线；在线时另有版本检查类告警，按文件位置排除），无本次改动新增项；
+- `scripts/check-color-pairs.py`：31 色成对，无悬空引用；
+- **真机验证（25053RT47C / Android 17 / SDK 37）**：安装 arm64 Debug 后启动正常；扫描 `candidates=250`、`labeled=250`、`failed=0`（库内 250 张图片、7 个视频，分类结果 250/250 均为图片、0 个视频）。分类库计数：风景 55、建筑 45、动物 42、文档 39、人物 22、植物 16、车辆 16、美食 5、未命中 10。相册页实测分区顺序「常用 → 智能分类 → 我的相册 → 更多」，8 个类别名与计数和分类库一致；点「人物」进入详情，标题「人物」、22 个格子。重启后 `pending=0`（不重复识别）；删除分类库后重新扫描 `pending=250`。照片页滚动到中部（首个可见格 2026-10-01 19:36）后保持分类扫描，前后首格日期与 bounds 完全不变——分类通知未触发照片页回顶。`logcat -b crash` 无本应用记录；移除 `MlKitInitProvider` 后手动 `MlKit.initialize()` 的实际扫描链路正常。
+- **仍未验证**：分类准确率（无标注样本集，DB 内可见个别标签误判，如 `Dress`→建筑、`Glasses`→人物）、无 GMS/其它 ROM/ABI、空库时隐藏分区的运行时表现（代码路径 `counts.isEmpty()` 已保证）、首次同意前不初始化（Manifest 已静态复核 Provider 0 处）、功耗/温度。列入 [backlog](backlog.md) 待验证，不写成已通过。
+
+**已知限制**：只对照片、只在前台扫描；首次大库需数分钟；类别计数在下一轮 prune 前可能短暂偏大；无手动纠正/反馈；选图页/添加到页不把智能类别作为来源；ML Kit 会发送匿名指标。

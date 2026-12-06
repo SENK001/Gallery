@@ -535,6 +535,8 @@ class AlbumDetailActivity : AppCompatActivity() {
                     GalleryContract.appAlbumItemsUri(album.ownerPackage.orEmpty())
                 MediaSet.TYPE_CUSTOM ->
                     GalleryContract.customAlbumItemsUri(album.bucketId ?: album.id)
+                MediaSet.TYPE_SMART ->
+                    GalleryContract.smartAlbumItemsUri(album.bucketId.orEmpty())
                 else -> GalleryContract.albumItemsUri(album.albumType)
             }
             context.startActivity(

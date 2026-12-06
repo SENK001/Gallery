@@ -9,7 +9,7 @@ PrivacyActivity（LAUNCHER，全屏同意页）
     └─同意→ MainActivity
               ├─ ViewPager2（isUserInputEnabled = false，只由胶囊导航切页）
               │    ├─ index 0  PhotosFragment（照片，View 宫格）
-              │    └─ index 1  AlbumsFragment（相册，RecyclerView）
+              │    └─ index 1  AlbumsFragment（相册，RecyclerView：常用 / 智能分类 / 我的相册 / 更多）
               ├─ 权限覆盖层 permission_view（未授权时代替 pager 显示）
               ├─ 标题栏 toolbar + 状态栏底条 status_bar_bg + 渐变遮罩 toolbar_scrim
               └─ 底部悬浮胶囊导航 bottom_nav（视口两页共用一个）
@@ -52,6 +52,7 @@ ExternalEntryActivity → ImagePickerActivity（选图，照片/相册双 tab）
 - 未授权：`permission_view` 覆盖层显示，`pager` 与 `bottom_nav` 隐藏；覆盖层给出一条说明与一个按钮。
 - 拒绝两次后再点按钮 → 跳系统「应用详情」设置页（`pendingSettingsCheck` 标记，`onResume` 时重新检查）。
 - **授权成功后的两个动作**：`BaiduMapSdk.ensureInitialized(this)` 预热 + `refreshFragments()` 触发首刷。
+- **智能分类启动/暂停**：`MainActivity.onStart` 在媒体权限已授予时调用 `SmartClassifyManager.start(this)`，`onStop` 调用 `pause()`；`updatePermissionState()` 的授权成功分支再兜底 `start(this)`。扫描只在主界面前台进行，进入相册详情/查看器或退到后台即暂停，已识别批次会落盘。
 - 视图层级注意：`permission_view` 与 pager 同层、声明在 pager 之后，天然盖在上面。
 - 外部调用入口（`ExternalEntryActivity`）在 PICK_IMAGE 前同样校验/申请媒体权限；VIEW_IMAGE 不强制本应用媒体权限（只依赖调用方对 URI 的临时授权）。
 
@@ -152,12 +153,13 @@ ExternalEntryActivity → ImagePickerActivity（选图，照片/相册双 tab）
   - `Row.Header` 占满 3 格（`SPAN_FULL`）；
   - 常用相册为宫格卡（`item_album_grid`，每行 3 个，封面 `ShapeableImageView`，`ImageViewThumbLoader.load(cover, coverUri)` 默认 256px）；
   - 我的相册/更多相册为整行卡（`item_album_row`，占满 3 格，封面 160px）；`Row.Action` 用于「新建相册」动作行（整行 + 图标）。
-- 分组顺序：`常用` → `我的相册`（自建，含「新建相册」动作行）→ `更多`；全空时显示 `empty_view`。
+- 分组顺序：`常用` → `智能分类`（有结果才显示）→ `我的相册`（自建，含「新建相册」动作行）→ `更多`；全空时显示 `empty_view`。
+- **智能分类**：端侧模型（ML Kit bundled）在设备本地识别**照片**内容，分类结果写入应用私有 SQLite；只有至少一个类别非空时，才在「常用」之后、「我的相册」之前显示「智能分类」标题 + 3 列类别卡（人物 / 动物 / 美食 / 风景 / 建筑 / 车辆 / 植物 / 文档，固定顺序，空类别不显示）。卡片复用 `item_album_grid`：封面取该类别最新可见照片，名称为类别中文名，数量 = 分类库计数。分类结果批次落盘时通过 `SmartClassifyManager.changes`（进程内 `SharedFlow`）通知本页刷新，**不 notify Provider 根 URI**，因此照片页不会回顶重载；为免每批都触发「更多」分区的全量 bucket 扫描，分类变化只重查 `CATEGORY_SMART` 并用最近一次完整刷新的分区快照重建行；`loading` 期间收到通知会记 `smartRefreshPending`/`refreshPending`，结束后补跑。扫描只在主界面前台进行，见 §3 权限流程与 [数据层 §6.4](data-layer.md)。
 - 自建相册：可以**空相册**形式显示（系统/目录空相册仍然隐藏）；点击进入详情（`AlbumDetailActivity.start` 用 custom URI）；长按弹「删除相册（不会删除其中照片）」确认后仅删逻辑集合。
 - **新建相册流程**：点「新建相册」→ 名称对话框 → 创建成功后**立即进入选图页**（`ImagePickerActivity`，多选、不限数量、标题「选择照片和视频」，照片/视频都可以选）→ 选中项加入新相册并直接进入该相册详情页（Toast「已添加 N 项到相册」）；用户在选图页取消时保留刚创建的空相册并刷新列表（之后可再添加或删除）。
 - **最近删除**：相册页**最底部的独立入口行**（「更多」分组之后），**不显示封面**——只有图标 + 名称 + 条数；仅回收站非空时显示。点击进入专用的最近删除页（见 §9），不进入相册详情。数据来自 `CATEGORY_RECENTLY_DELETED`（`AlbumResolver` 单独返回 0/1 行，不混入「常用」分组）。
 - 顶部内边距 = `paddingTop` 基础值 + 状态栏 + `actionBarSize`（用 padding 而不是 margin，保留滚动手感；布局 `clipToPadding=false`）；标题栏不透明（见 4.3）。
-- 点击相册 → `AlbumDetailActivity.start(context, album)`，由 `AlbumInfo.albumType` 决定内容 URI（`AlbumResolver.albumItemsUri`）：`folder → folderAlbumItemsUri(bucketId)`、`third_party → appAlbumItemsUri(ownerPackage)`、`custom → customAlbumItemsUri(albumId)`、其余 → `albumItemsUri(type)`；标题 = 相册名。
+- 点击相册 → `AlbumDetailActivity.start(context, album)`，由 `AlbumInfo.albumType` 决定内容 URI（`AlbumResolver.albumItemsUri`）：`folder → folderAlbumItemsUri(bucketId)`、`third_party → appAlbumItemsUri(ownerPackage)`、`custom → customAlbumItemsUri(albumId)`、`smart → smartAlbumItemsUri(bucketId)`、其余 → `albumItemsUri(type)`；标题 = 相册名。
 
 ## 8. 相册详情页（`AlbumDetailActivity`）
 
@@ -167,6 +169,7 @@ ExternalEntryActivity → ImagePickerActivity（选图，照片/相册双 tab）
 - 上划切换与照片页相同的 40px 死区：静止 → 主题色标题栏 + 主题色标题/返回键；上划 → 遮罩接管、标题/返回键/菜单图标转白、`status_bar_bg` 隐藏。
 - 多选：菜单用代码创建（main-ui 不新增 menu 资源）——`[多选]` / `[全选]`（切换语义：全部已选时变「取消全选」，再次点击清空并保持多选态）；返回键先退出多选；底部动作栏同 §5.1。
 - **自建相册的「添加」**：标题栏最左侧常驻 `[添加 +]` 菜单（仅 `album_type=custom` 显示，系统/目录/三方相册没有该按钮）。点击进入选图页（多选、不限数量、标题「选择照片和视频」），并把**当前相册已有成员预选**（`ImagePickerActivity` 的 `EXTRA_PRESELECTED_ALBUM_URI`）。确认后按「选中集合 = 相册成员」更新：新勾选加入、取消勾选移除（`CustomAlbumStore.addItems/removeItems` diff 写入），被移除的恰好是封面时清空封面交给成员兜底；Toast「已更新相册（新增 X，移除 Y）」，无变化时提示「没有变化」。
+- **智能分类类别页**：与普通相册详情同一套宫格/分页/多选；没有「添加」按钮（仅自建相册有），分享/收藏/删除沿用多选动作栏。进入本页时 `MainActivity.onStop` 会暂停分类扫描，返回主界面后继续增量扫描，因此浏览中不会被分类刷新回顶。
 - 数据：`EXTRA_BASE_URI`（相册内容 URI）+ `EXTRA_TITLE` + `EXTRA_ALBUM_TYPE` + `EXTRA_ALBUM_ID`（后两者供自建相册添加流程使用）；`PAGE_SIZE = 200` 分页；`ContentObserver` 变化时重载回顶。
 - 点击缩略图 → `ViewerActivity(baseUri, position)`（翻页范围就是本相册）。
 
@@ -190,7 +193,7 @@ ExternalEntryActivity → ImagePickerActivity（选图，照片/相册双 tab）
 - 结构：顶部 `MaterialToolbar`（关闭/返回 + 标题）+ `TabLayout`（照片 / 相册）+ 内容容器 + 多选确认栏。
 - 入参（`GalleryExternal` 常量）：`EXTRA_ALLOW_MULTIPLE`、`EXTRA_MAX_COUNT`（默认 9）、`EXTRA_TITLE`；companion `intent(context, allowMultiple, maxCount, title)`。内部额外支持 `preselectedAlbumUri`（`EXTRA_PRESELECTED_ALBUM_URI`）：打开时按该相册 URI 一次取回全部成员并全部勾选（id 进 `SelectionState`、实例进 `selectedItems`，未加载到的分页成员也会计入结果）。
 - **照片 tab**：复用 `MediaGridView` + `MediaPager`（全量媒体，200/页分页）；点击/多选语义见 §5。
-- **相册 tab**：复用 `AlbumListAdapter` + `MediaQuery`，分组「常用 / 我的相册 / 更多」；点相册在同一 Activity 内进入内容视图（toolbar 变返回、标题 = 相册名、内容源换成该相册），返回回相册列表。**分类选** = 先选相册分类再选图。「最近删除」是回收站入口、不是可选图来源，在选图页的相册 tab 中被过滤掉。
+- **相册 tab**：复用 `AlbumListAdapter` + `MediaQuery`，分组「常用 / 我的相册 / 更多」；点相册在同一 Activity 内进入内容视图（toolbar 变返回、标题 = 相册名、内容源换成该相册），返回回相册列表。**分类选** = 先选相册分类再选图。「最近删除」是回收站入口、不是可选图来源，在选图页的相册 tab 中被过滤掉；**智能分类**是相册页的展示分区，不作为选图来源（选图页不请求 `category=smart`）。
 - **选择语义**：单选模式点击一张立即返回；多选模式点击 toggle（跨 tab/相册保留已选），底部「已选择 N 项」+「完成」（空选禁用）；超 `maxCount` 时 Toast 且不选中。
 - **调用方**：外部经 `ExternalEntryActivity` 进入（单选/多选由 extras 指定，默认上限 9）；内部「相册页新建相册」以多选 + 不限数量（`ImagePickerActivity.MAX_COUNT_UNLIMITED`）进入，标题「选择照片和视频」；内部「相册详情页 → 添加」同样多选不限数量，并通过 `preselectedAlbumUri` 预选该相册已有成员（确认后宿主按 diff 增删成员）。
 - **结果契约**（内部，供外部路由消费）：`data` = 第一张原始 MediaStore URI；`ClipData` = 全部原始 URI；`EXTRA_SELECTED_URIS`（ArrayList<String>）、`EXTRA_SELECTED_IDS`（LongArray）、`EXTRA_SELECTED_COUNT`（Int）；关闭/返回 = `RESULT_CANCELED`。外部路由再把这些 id 映射成代理 URI 并授权回传调用方（见 §11 与 [外部调用 API](external-api.md)）。
@@ -369,3 +372,4 @@ ExternalEntryActivity → ImagePickerActivity（选图，照片/相册双 tab）
 - 详情面板的地图地址、EXIF 均为进入面板时单次加载，翻页后自动重取（有 token 防错页）。
 - 外部大图模式不提供收藏/详情，只做浏览、分享与视频播放；`file://` 受 Android 7+ 跨应用限制。
 - 收藏保存在应用内自建库：系统相册不显示、旧系统收藏不导入、卸载/清数据后丢失；多选「全选」会先加载全部条目再选中（覆盖整个数据源）；「添加到相机/文件夹相册」是复制（会产生重复文件），自建相册是逻辑集合（不复制）。
+- 智能分类只对照片、只在应用前台扫描；首次大库需要数分钟（分类卡片按批出现）；准确率取决于端侧模型；类别计数在下一次扫描清理前可能短暂偏大；没有手动纠正/反馈入口。

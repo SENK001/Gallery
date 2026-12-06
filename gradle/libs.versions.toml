@@ -20,6 +20,9 @@ coroutines = "1.10.2"
 #   Util   -> CoordinateConverter（WGS-84 -> BD09LL 转换）
 # 注意：Map 会通过 base/common 传递引入，但 Search/Util 不会，需显式声明。
 baiduLbs = "8.2.0"
+# 端侧智能分类：ML Kit 图片标注（bundled 模型随 APK，无需 Play Services 下载模型）。
+# 唯一新增的 Google 专有依赖；模型与 SDK 不适用项目自身的 Apache-2.0（见 THIRD_PARTY_NOTICES.md）。
+mlkitImageLabeling = "17.0.9"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -38,6 +41,7 @@ kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 baidu-lbs-map = { group = "com.baidu.lbsyun", name = "BaiduMapSDK_Map", version.ref = "baiduLbs" }
 baidu-lbs-search = { group = "com.baidu.lbsyun", name = "BaiduMapSDK_Search", version.ref = "baiduLbs" }
 baidu-lbs-util = { group = "com.baidu.lbsyun", name = "BaiduMapSDK_Util", version.ref = "baiduLbs" }
+mlkit-image-labeling = { group = "com.google.mlkit", name = "image-labeling", version.ref = "mlkitImageLabeling" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

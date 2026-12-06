@@ -5,6 +5,10 @@
 -->
 <data-extraction-rules>
     <cloud-backup>
+        <!-- 智能分类库是设备相关的派生数据（MediaStore id 跨设备不稳定），不参与云备份。 -->
+        <exclude domain="database" path="gallery_smart_classify.db" />
+        <exclude domain="database" path="gallery_smart_classify.db-wal" />
+        <exclude domain="database" path="gallery_smart_classify.db-shm" />
         <!-- TODO: Use <include> and <exclude> to control what is backed up.
         <include .../>
         <exclude .../>
@@ -16,4 +20,10 @@
         <exclude .../>
     </device-transfer>
     -->
+    <device-transfer>
+        <!-- 设备迁移同样排除分类库，避免复用另一台设备的 MediaStore id。 -->
+        <exclude domain="database" path="gallery_smart_classify.db" />
+        <exclude domain="database" path="gallery_smart_classify.db-wal" />
+        <exclude domain="database" path="gallery_smart_classify.db-shm" />
+    </device-transfer>
 </data-extraction-rules>

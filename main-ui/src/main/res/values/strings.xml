@@ -3,6 +3,7 @@
     <string name="gallery_tab_photos">照片</string>
     <string name="gallery_tab_albums">相册</string>
     <string name="gallery_section_common">常用</string>
+    <string name="gallery_section_smart">智能分类</string>
     <string name="gallery_section_more">更多</string>
     <string name="gallery_section_custom">我的相册</string>
     <string name="gallery_section_recently_deleted">最近删除</string>

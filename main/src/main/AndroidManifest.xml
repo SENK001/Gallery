@@ -37,6 +37,17 @@
             android:name="com.baidu.lbsapi.API_KEY"
             android:value="${baiduMapApiKey}" />
 
+        <!--
+          移除 ML Kit 自带的自动初始化 Provider：它会在进程启动时初始化 ML Kit，
+          违反「未同意隐私政策前不初始化任何三方 SDK」的约束。改为用户同意且授予
+          媒体权限后，由 SmartClassifyManager 首次扫描时调用 MlKit.initialize()。
+        -->
+        <provider
+            android:name="com.google.mlkit.common.internal.MlKitInitProvider"
+            android:authorities="${applicationId}.mlkitinitprovider"
+            tools:ignore="MissingClass"
+            tools:node="remove" />
+
         <!-- 首启隐私政策同意页：应用入口。未同意前不进入主界面、不初始化任何三方 SDK。 -->
         <activity
             android:name=".PrivacyActivity"

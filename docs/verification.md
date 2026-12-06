@@ -22,7 +22,7 @@ CI（推送 GitHub 自动运行，见 [构建与发布 §9](build-and-release.md
 | 项 | 通过线 |
 |---|---|
 | 构建 | BUILD SUCCESSFUL，冷编译任务真实执行 |
-| 单元测试 | **23/23** 全绿（见 §2） |
+| 单元测试 | **45/45** 全绿（2026-12-07 基线；见 §2） |
 | lint | **0 error** / 3 warning（2026-10-19 基线：`UnusedResources` ×1、`UselessParent` ×2，均为历史遗留）；无「与本次改动相关」的新条目 |
 | 颜色校验 | `OK —— 31 个颜色全部成对定义，且无悬空引用。`（新增颜色时总数会变，以脚本输出为准） |
 | 崩溃 | `adb logcat -d -b crash` 中无 `com.senk.gallery` |
@@ -34,11 +34,13 @@ lint 的版本检查类告警（`GradleDependency` / `NewerVersionAvailable`）�
 | 测试 | 模块 | 数量 | 覆盖 |
 |---|---|---|---|
 | `XmpParserTest` | core-data | 8 | 动态照片标记（`GCamera:MotionPhoto` / `MicroVideo`）、非动态照片反例、`Container:Item` 的 `Item:Length` 提取、旧格式 `MicroVideoOffset`、缺标记返回 0、`GPano` 全景、尺寸兜底 `isPanoramaBySize` |
+| `SmartCategoryTest` | core-data | 15 | 8 类标签映射、`Hot dog` 不误归动物、大小写、低置信度忽略、最高置信度胜出、未知/空标签返回 null、code 查表 |
+| `SmartClassifyPlannerTest` | core-data | 5 | 未知 id 待识别、未变化跳过、`date_modified` 变化重新识别、候选顺序保持、空候选 |
 | `CoordConverterTest` | common-util | 4 | 上海/深圳/北京 WGS-84→GCJ-02 数值（1e-6 容差）、境外坐标保持不变 |
-| `SelectionStateTest` | main-ui | 7 | 多选状态机：进入/退出、点击切换与点选顺序、`maxCount` 上限、全选、按 id 过滤旧条目、监听器通知与异常隔离 |
+| `SelectionStateTest` | main-ui | 9 | 多选状态机：进入/退出、点击切换与点选顺序、`maxCount` 上限、全选、按 id 过滤旧条目、监听器通知与异常隔离 |
 | `ExampleUnitTest` × 4 | 4 模块 | 4 | 模板占位（工程脚手架，无业务断言） |
 
-当前 **没有连接仪器（instrumentation）测试与 UI 自动化测试**；UI 行为靠 §4 真机手测 + §5/§6 判据。
+共 **45** 个 `@Test`。当前 **没有连接仪器（instrumentation）测试与 UI 自动化测试**；UI 行为靠 §4 真机手测 + §5/§6 判据。
 
 ## 3. 静态检查：颜色成对（`scripts/check-color-pairs.py`）
 
@@ -138,6 +140,46 @@ $ADB shell am start -a com.senk.gallery.action.VIEW_IMAGE \
 - 查看器沉浸态面板（2026-10-20 回归）：非沉浸上划 → 面板正常展开；单击进沉浸后再上划 → 应**先退出沉浸并展开可见面板**（不再出现「面板看不见、底部区域却能点到地图卡片」）；面板展开时点地图卡片才跳 `PhotoMapActivity`；沉浸中单击切回非沉浸；进入沉浸前若面板未关，不残留不可见面板
 - 视频播放（控制栏、自动隐藏、横屏）/ 动态照片长按播放
 - 深色模式抽查：照片页（静止/上划/多选）、相册页、选图页、添加到页
+
+**智能分类专项（2026-12-07）**：
+
+```bash
+ADB=/d/Programs/Android/Sdk/platform-tools/adb.exe
+# 清空数据与权限，重新走同意页/授权；等待相册页出现「智能分类」
+$ADB shell pm clear com.senk.gallery
+$ADB shell am start -n com.senk.gallery/.PrivacyActivity
+
+# Provider 非 exported：借应用 UID 查询分类行/类别内容
+$ADB shell run-as com.senk.gallery content query \\
+  --uri 'content://com.senk.gallery.data.provider/albums?category=smart' \\
+  --projection album_name:item_count
+$ADB shell run-as com.senk.gallery content query \\
+  --uri 'content://com.senk.gallery.data.provider/albums/smart/person' \\
+  --projection display_name
+
+# 分类库直读（可选）
+$ADB shell run-as com.senk.gallery cat databases/gallery_smart_classify.db > /tmp/smart.db
+python - <<'PY'
+import sqlite3
+c = sqlite3.connect('/tmp/smart.db')
+print(c.execute("select category, count(*) from classification group by category").fetchall())
+PY
+
+# 扫描日志（批次/结束统计；不含照片内容）
+$ADB logcat -s SmartClassify
+```
+
+判据：
+1. 无分类结果（全新安装/清空数据）时，相册页**不出现**「智能分类」标题与卡片。
+2. 出现结果后，分区顺序为「常用 → 智能分类 → 我的相册 → 更多 → 最近删除」；只显示非空类别。
+3. 点击类别进入相册详情，标题为类别中文名；宫格分页/多选分享/收藏/删除正常；视频不出现在任何类别。
+4. 在照片页滚动到中部，保持扫描/分类刷新，再切到相册页并切回照片页：照片页**不应回顶**（分类通知不走根 URI）。
+5. 杀进程重启：不重复全量识别（`SmartClassify` 日志的 `candidates/pending` 可对照）；删除一张已分类照片后，下一轮扫描计数收敛。
+6. 飞行模式下安装后分类仍可进行（模型 bundled）。
+7. `adb logcat -d -b crash | grep senk` 无本应用崩溃。
+8. 隐私：未同意时不初始化 ML Kit；Manifest 中 `MlKitInitProvider` 已移除，`MlKit.initialize()` 只在媒体权限授予后的首次扫描中调用（代码/合并 Manifest 复核）。
+
+> **真机验证（2026-12-07，25053RT47C / Android 17 / SDK 37）**：安装 arm64 Debug 后启动正常；`candidates=250, labeled=250, failed=0`（库内 250 张图片、7 个视频；分类结果 250/250 为图片、0 个视频）；相册页实测分区顺序「常用 → 智能分类 → 我的相册 → 更多」，8 个类别名/计数与分类库一致（风景 55、建筑 45、动物 42、文档 39、人物 22、植物 16、车辆 16、美食 5、未命中 10）；点「人物」进入详情标题「人物」、22 个格子；重启 `pending=0`，删库后 `pending=250`；扫描期间照片页滚动位置不变；`logcat -b crash` 无本应用记录；移除 `MlKitInitProvider` 后手动 `MlKit.initialize()` 的扫描链路正常。**未验证**：分类准确率（无标注样本集）、无 GMS/其它 ROM/ABI、空库隐藏分区的运行时表现（代码路径保证）、首次同意前不初始化（Manifest 静态复核）、功耗/温度。
 
 ## 5. GL 专项验证（查看器 / 视频）
 

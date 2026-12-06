@@ -6,6 +6,7 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.provider.MediaStore
+import android.util.Log
 import com.senk.gallery.data.album.CustomAlbumStore
 import com.senk.gallery.data.album.FavoriteStore
 import com.senk.gallery.data.entity.MediaSet
@@ -18,12 +19,20 @@ import com.senk.gallery.data.pojo.LivePhotoAlbum
 import com.senk.gallery.data.pojo.PanoramaAlbum
 import com.senk.gallery.data.pojo.ScreenRecordAlbum
 import com.senk.gallery.data.pojo.ScreenshotAlbum
+import com.senk.gallery.data.pojo.SmartAlbum
 import com.senk.gallery.data.pojo.ThirdPartyAlbum
 import com.senk.gallery.data.pojo.VideoAlbum
+import com.senk.gallery.data.smart.SmartCategory
+import com.senk.gallery.data.smart.SmartClassifyStore
 
 object AlbumResolver {
 
     private const val PICTURES_PREFIX = "Pictures/"
+
+    private const val TAG = "AlbumResolver"
+
+    /** 智能分类封面最多回退多少条已删除的旧条目。 */
+    private const val SMART_COVER_CANDIDATES = 8
 
     /** 一次 `IN (...)` 的 id 数上限，低于 SQLite 默认变量上限（999）。 */
     private const val ID_CHUNK_SIZE = 900
@@ -162,6 +171,8 @@ object AlbumResolver {
                 queryMoreAlbums(context, resolver).forEach { addAlbumRow(cursor, it) }
             GalleryContract.CATEGORY_CUSTOM ->
                 queryCustomAlbumRows(context, resolver, cursor)
+            GalleryContract.CATEGORY_SMART ->
+                querySmartAlbumRows(context, resolver).forEach { addAlbumRow(cursor, it) }
             GalleryContract.CATEGORY_RECENTLY_DELETED ->
                 queryRecentlyDeletedAlbum(resolver).forEach { addAlbumRow(cursor, it) }
             else -> {
@@ -282,6 +293,63 @@ object AlbumResolver {
             .maxByOrNull { it.dateTaken }
             ?.uri
             ?.toString()
+    }
+
+    /**
+     * 智能分类相册行：每个**非空**类别一行，按 [SmartCategory] 声明顺序。
+     *
+     * 计数来自应用内分类库（可能短暂大于实际，扫描时会 prune）；封面取该类别下
+     * 拍摄时间最新的可见条目，最多回退 8 条以容忍已删除的旧封面。
+     */
+    private fun querySmartAlbumRows(
+        context: Context,
+        resolver: ContentResolver,
+    ): List<MediaSet> {
+        return try {
+            val store = SmartClassifyStore.get(context)
+            val counts = store.countsByCategory()
+            if (counts.isEmpty()) {
+                return emptyList()
+            }
+            val albums = ArrayList<MediaSet>()
+            SmartCategory.values().forEach { category ->
+                val count = counts[category.code] ?: 0
+                if (count <= 0) {
+                    return@forEach
+                }
+                val album = SmartAlbum().apply {
+                    albumType = MediaSet.TYPE_SMART
+                    this.category = category.code
+                    name = category.displayName
+                    this.count = count
+                }
+                album.coverUri = coverOfSmartCategory(resolver, store, category.code)
+                albums.add(album)
+            }
+            albums
+        } catch (e: Exception) {
+            // 分类库损坏/不可读不能影响相册页其它分区。
+            Log.e(TAG, "query smart albums failed", e)
+            emptyList()
+        }
+    }
+
+    private fun coverOfSmartCategory(
+        resolver: ContentResolver,
+        store: SmartClassifyStore,
+        category: String,
+    ): String? {
+        val ids = try {
+            store.latestIds(category, SMART_COVER_CANDIDATES)
+        } catch (e: Exception) {
+            return null
+        }
+        if (ids.isEmpty()) {
+            return null
+        }
+        val byId = queryItemsByIds(resolver, ids)
+        // ids 已按拍摄时间倒序，取第一条仍可见的即可。
+        return ids.firstNotNullOfOrNull { byId[it]?.uri?.toString() }
     }
 
     private fun queryCommonAlbums(context: Context, resolver: ContentResolver): List<MediaSet> {
@@ -411,6 +479,16 @@ object AlbumResolver {
                 favoriteIds,
             )
         }
+        if (albumType == MediaSet.TYPE_SMART) {
+            return querySmartAlbumItems(
+                context,
+                resolver,
+                bucketId.orEmpty(),
+                limit,
+                offset,
+                favoriteIds,
+            )
+        }
         if (albumType == MediaSet.TYPE_FAVORITE) {
             return queryFavoriteAlbumItems(resolver, favoriteIds, limit, offset)
         }
@@ -459,20 +537,57 @@ object AlbumResolver {
     /**
      * 收藏相册内容：成员来自应用内收藏库（按拍摄时间倒序），不读 MediaStore 的 is_favorite。
      *
-     * 收藏数量通常不大，按 id 集合直接交给 MediaStore 排序分页；超过 `IN (...)` 变量上限时
-     * 退化为「全量取回 → 内存排序 → 切片」。
+     * 与智能分类共用 [queryItemsByIdsSorted]：数量不大时直接交给 MediaStore 排序分页；
+     * 超过 `IN (...)` 变量上限时退化为「全量取回 → 内存排序 → 切片」。
      */
     private fun queryFavoriteAlbumItems(
         resolver: ContentResolver,
         favoriteIds: Set<Long>,
         limit: Int,
         offset: Int,
+    ): Cursor = queryItemsByIdsSorted(resolver, favoriteIds, limit, offset, favoriteIds)
+
+    /**
+     * 智能分类类别内容：成员来自应用内分类库，按拍摄时间倒序分页。
+     *
+     * 分类库异常时返回空游标，不影响相册页其它分区。
+     */
+    private fun querySmartAlbumItems(
+        context: Context,
+        resolver: ContentResolver,
+        category: String,
+        limit: Int,
+        offset: Int,
+        favoriteIds: Set<Long>,
     ): Cursor {
-        if (favoriteIds.isEmpty()) {
+        if (category.isEmpty()) {
+            return MediaStoreFetcher.itemsCursor(emptyList())
+        }
+        val ids = try {
+            SmartClassifyStore.get(context).ids(category)
+        } catch (e: Exception) {
+            Log.e(TAG, "query smart album items failed: $category", e)
+            return MediaStoreFetcher.itemsCursor(emptyList())
+        }
+        return queryItemsByIdsSorted(resolver, ids, limit, offset, favoriteIds)
+    }
+
+    /**
+     * 按 id 集合取媒体：id 数在 SQLite 变量上限内时交给 MediaStore 排序分页；
+     * 超过时分块取回、内存排序后切片。收藏与智能分类共用。
+     */
+    private fun queryItemsByIdsSorted(
+        resolver: ContentResolver,
+        ids: Collection<Long>,
+        limit: Int,
+        offset: Int,
+        favoriteIds: Set<Long>,
+    ): Cursor {
+        if (ids.isEmpty()) {
             return MediaStoreFetcher.itemsCursor(emptyList())
         }
         val safeOffset = offset.coerceAtLeast(0)
-        val idList = favoriteIds.toList()
+        val idList = ids.toList()
         if (idList.size <= ID_CHUNK_SIZE) {
             val placeholders = idList.joinToString(", ") { "?" }
             val selection = "(${MediaStoreFetcher.BASE_SELECTION}) AND " +
@@ -488,7 +603,10 @@ object AlbumResolver {
         }
         val items = queryItemsByIds(resolver, idList, favoriteIds)
             .values
-            .sortedByDescending { it.dateTaken }
+            .sortedWith(
+                compareByDescending<MediaItem> { it.dateTaken }
+                    .thenByDescending { it.id },
+            )
         val page = if (limit <= 0) {
             items.drop(safeOffset)
         } else {
@@ -562,6 +680,7 @@ object AlbumResolver {
         MediaSet.TYPE_LIVE_PHOTO -> LivePhotoAlbum()
         MediaSet.TYPE_FAVORITE -> FavoriteAlbum()
         MediaSet.TYPE_PANORAMA -> PanoramaAlbum()
+        MediaSet.TYPE_SMART -> SmartAlbum().apply { albumType = MediaSet.TYPE_SMART }
         // TYPE_ALL 与 TYPE_RECENTLY_DELETED 共用 AllItemAlbum，但 albumType 必须保持入参值：
         // 「最近删除」的 album_type 要能被 UI 识别并路由到专用页面，不能退化成 all。
         else -> AllItemAlbum().apply { albumType = type }
@@ -571,6 +690,8 @@ object AlbumResolver {
         val (bucketId, packageName) = when (album) {
             is FolderAlbum -> album.bucketId to null
             is ThirdPartyAlbum -> null to album.packageName
+            // 智能分类复用 bucket_id 承载类别 code，内容查询走 albums/smart/{category}。
+            is SmartAlbum -> album.category to null
             else -> null to null
         }
         // 显式标注 Array<Any?>：本行的列值混合了 String / Int / Uri? / null，
@@ -614,6 +735,8 @@ object AlbumResolver {
             GalleryContract.appAlbumItemsUri(packageName)
         albumType == MediaSet.TYPE_CUSTOM && bucketId != null ->
             GalleryContract.customAlbumItemsUri(bucketId)
+        albumType == MediaSet.TYPE_SMART && bucketId != null ->
+            GalleryContract.smartAlbumItemsUri(bucketId)
         else -> GalleryContract.albumItemsUri(albumType)
     }
 }

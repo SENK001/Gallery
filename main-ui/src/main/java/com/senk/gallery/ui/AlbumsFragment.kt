@@ -20,10 +20,12 @@ import com.senk.gallery.data.album.CustomAlbumStore
 import com.senk.gallery.data.entity.MediaSet
 import com.senk.gallery.data.provider.GalleryContract
 import com.senk.gallery.data.provider.GalleryCursorReader
+import com.senk.gallery.data.smart.SmartClassifyManager
 import com.senk.gallery.external.GalleryExternal
 import com.senk.gallery.ui.addto.AlbumNameDialog
 import com.senk.gallery.ui.dialog.GalleryDialog
 import com.senk.gallery.ui.picker.ImagePickerActivity
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
 class AlbumsFragment : Fragment(R.layout.fragment_albums) {
@@ -33,6 +35,19 @@ class AlbumsFragment : Fragment(R.layout.fragment_albums) {
     private var adapter: AlbumListAdapter? = null
     private var observer: ContentObserver? = null
     private var loading = false
+
+    /** 刷新进行中又收到刷新请求（分类结果批次落盘）：本次结束后补跑一次。 */
+    private var refreshPending = false
+
+    /** 刷新进行中又收到「仅智能分类变化」：结束后只重查分类分区，避免整页重扫。 */
+    private var smartRefreshPending = false
+
+    /** 最近一次完整刷新的各分区分组，供分类变化时只重建「智能分类」块。 */
+    private var lastCommon: List<GalleryCursorReader.AlbumInfo> = emptyList()
+    private var lastSmart: List<GalleryCursorReader.AlbumInfo> = emptyList()
+    private var lastCustom: List<GalleryCursorReader.AlbumInfo> = emptyList()
+    private var lastMore: List<GalleryCursorReader.AlbumInfo> = emptyList()
+    private var lastRecentlyDeleted: List<GalleryCursorReader.AlbumInfo> = emptyList()
 
     /** 已应用的顶部 padding，避免 insets 每次回调都重设一次。 */
     private var lastPaddingTop = -1
@@ -82,6 +97,11 @@ class AlbumsFragment : Fragment(R.layout.fragment_albums) {
         applyTopInsetOnInsets(view)
         registerObserver()
         refresh()
+        // 端侧分类在后台批量产生结果：只刷新相册页，不 notify 根 URI，避免照片页回顶。
+        // 只重查「智能分类」分区，避免每批都触发「更多」的全量 bucket 扫描。
+        viewLifecycleOwner.lifecycleScope.launch {
+            SmartClassifyManager.changes.collect { refreshSmartOnly() }
+        }
     }
 
     /**
@@ -152,51 +172,111 @@ class AlbumsFragment : Fragment(R.layout.fragment_albums) {
     }
 
     fun refresh() {
-        if (loading || view == null || !isAdded) {
+        if (loading) {
+            refreshPending = true
+            return
+        }
+        if (view == null || !isAdded) {
             return
         }
         loading = true
         viewLifecycleOwner.lifecycleScope.launch {
             val resolver = requireContext().contentResolver
-            val common = MediaQuery.albums(resolver, GalleryContract.CATEGORY_COMMON)
+            lastCommon = MediaQuery.albums(resolver, GalleryContract.CATEGORY_COMMON)
+            // 端侧智能分类：只显示有结果的类别（空库/无结果时整个分区隐藏）
+            lastSmart = MediaQuery.albums(resolver, GalleryContract.CATEGORY_SMART)
             // 自建相册：逻辑集合，空相册也要显示（数据层不做空相册过滤）
-            val custom = MediaQuery.albums(resolver, GalleryContract.CATEGORY_CUSTOM)
-            val more = MediaQuery.albums(resolver, GalleryContract.CATEGORY_MORE)
+            lastCustom = MediaQuery.albums(resolver, GalleryContract.CATEGORY_CUSTOM)
+            lastMore = MediaQuery.albums(resolver, GalleryContract.CATEGORY_MORE)
             // 最近删除：固定在相册页最底部（更多相册之后），无封面；空回收站时数据层返回空
-            val recentlyDeleted = MediaQuery.albums(
+            lastRecentlyDeleted = MediaQuery.albums(
                 resolver,
                 GalleryContract.CATEGORY_RECENTLY_DELETED,
             )
             if (view == null) {
-                loading = false
+                endRefresh()
                 return@launch
             }
-            val rows = ArrayList<AlbumListAdapter.Row>()
-            if (common.isNotEmpty()) {
-                rows.add(AlbumListAdapter.Row.Header(getString(R.string.gallery_section_common)))
-                common.forEach { rows.add(AlbumListAdapter.Row.Album(it, isCommon = true)) }
-            }
-            // 「我的相册」分区：始终显示（首行是「新建相册」入口，没有相册时它就是唯一入口）
-            rows.add(AlbumListAdapter.Row.Header(getString(R.string.gallery_section_custom)))
-            rows.add(
-                AlbumListAdapter.Row.Action(
-                    title = getString(R.string.album_action_new),
-                    iconRes = R.drawable.ic_create_folder,
-                    id = ACTION_NEW_ALBUM,
-                ),
+            submitRows()
+            endRefresh()
+        }
+    }
+
+    /**
+     * 分类结果批次变化时只重查「智能分类」分区。
+     *
+     * 完整 [refresh] 会顺带调用 `CATEGORY_MORE`（全量 bucket 扫描）；分类扫描每批都触发
+     * 完整刷新会反复扫整个媒体库。这里只查智能分类，其余分区用最近一次完整刷新的快照重建。
+     */
+    private fun refreshSmartOnly() {
+        if (loading) {
+            smartRefreshPending = true
+            return
+        }
+        if (view == null || !isAdded) {
+            return
+        }
+        loading = true
+        viewLifecycleOwner.lifecycleScope.launch {
+            lastSmart = MediaQuery.albums(
+                requireContext().contentResolver,
+                GalleryContract.CATEGORY_SMART,
             )
-            custom.forEach { rows.add(AlbumListAdapter.Row.Album(it, isCommon = false)) }
-            if (more.isNotEmpty()) {
-                rows.add(AlbumListAdapter.Row.Header(getString(R.string.gallery_section_more)))
-                more.forEach { rows.add(AlbumListAdapter.Row.Album(it, isCommon = false)) }
+            if (view == null) {
+                endRefresh()
+                return@launch
             }
-            // 最近删除入口：相册页最底部、更多相册之后；只显示图标 + 名称 + 条数（无封面）
-            recentlyDeleted.firstOrNull()?.let { album ->
-                rows.add(AlbumListAdapter.Row.Trash(album.count))
-            }
-            adapter?.submit(rows)
-            emptyView?.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
-            loading = false
+            submitRows()
+            endRefresh()
+        }
+    }
+
+    /** 用当前分区快照重建相册页行。 */
+    private fun submitRows() {
+        val rows = ArrayList<AlbumListAdapter.Row>()
+        if (lastCommon.isNotEmpty()) {
+            rows.add(AlbumListAdapter.Row.Header(getString(R.string.gallery_section_common)))
+            lastCommon.forEach { rows.add(AlbumListAdapter.Row.Album(it, isCommon = true)) }
+        }
+        if (lastSmart.isNotEmpty()) {
+            rows.add(AlbumListAdapter.Row.Header(getString(R.string.gallery_section_smart)))
+            lastSmart.forEach { rows.add(AlbumListAdapter.Row.Album(it, isCommon = true)) }
+        }
+        // 「我的相册」分区：始终显示（首行是「新建相册」入口，没有相册时它就是唯一入口）
+        rows.add(AlbumListAdapter.Row.Header(getString(R.string.gallery_section_custom)))
+        rows.add(
+            AlbumListAdapter.Row.Action(
+                title = getString(R.string.album_action_new),
+                iconRes = R.drawable.ic_create_folder,
+                id = ACTION_NEW_ALBUM,
+            ),
+        )
+        lastCustom.forEach { rows.add(AlbumListAdapter.Row.Album(it, isCommon = false)) }
+        if (lastMore.isNotEmpty()) {
+            rows.add(AlbumListAdapter.Row.Header(getString(R.string.gallery_section_more)))
+            lastMore.forEach { rows.add(AlbumListAdapter.Row.Album(it, isCommon = false)) }
+        }
+        // 最近删除入口：相册页最底部、更多相册之后；只显示图标 + 名称 + 条数（无封面）
+        lastRecentlyDeleted.firstOrNull()?.let { album ->
+            rows.add(AlbumListAdapter.Row.Trash(album.count))
+        }
+        adapter?.submit(rows)
+        emptyView?.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
+    }
+
+    /** 结束一次刷新；若期间又收到分类/内容变化通知，补跑一次（不丢最后一批结果）。 */
+    private fun endRefresh() {
+        loading = false
+        // 内容变化优先做完整刷新（会顺带更新智能分类）；否则只补跑智能分类分区。
+        if (refreshPending) {
+            refreshPending = false
+            smartRefreshPending = false
+            refresh()
+            return
+        }
+        if (smartRefreshPending) {
+            smartRefreshPending = false
+            refreshSmartOnly()
         }
     }
 

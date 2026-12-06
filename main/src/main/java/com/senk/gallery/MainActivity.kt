@@ -25,6 +25,7 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.appbar.MaterialToolbar
+import com.senk.gallery.data.smart.SmartClassifyManager
 import com.senk.gallery.ui.AlbumsFragment
 import com.senk.gallery.ui.BaiduMapSdk
 import com.senk.gallery.ui.PhotosFragment
@@ -509,6 +510,20 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    override fun onStart() {
+        super.onStart()
+        // 智能分类只在前台扫描；权限可能在本次会话内才授予，updatePermissionState 会再兜底一次。
+        if (hasMediaPermission()) {
+            SmartClassifyManager.start(this)
+        }
+    }
+
+    override fun onStop() {
+        // 退到后台 / 进入相册详情/查看器时暂停扫描；已识别批次由扫描器落盘。
+        SmartClassifyManager.pause()
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         if (pendingSettingsCheck) {
@@ -580,6 +595,8 @@ class MainActivity : AppCompatActivity() {
             // SDK 鉴权是异步的，首次逆地理编码会因 authtoken 未就绪返回
             // PERMISSION_UNFINISHED（真机实测）。提前预热可让用户真正打开照片详情时鉴权已完成。
             BaiduMapSdk.ensureInitialized(this)
+            // 端侧智能分类：媒体权限授予后开始/继续增量扫描（MainActivity 只在隐私同意后进入）。
+            SmartClassifyManager.start(this)
             refreshFragments()
         }
     }

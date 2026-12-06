@@ -17,6 +17,8 @@ public class MediaSet extends MediaObject {
     public static final String TYPE_THIRD_PARTY = "third_party";
     public static final String TYPE_CUSTOM = "custom";
     public static final String TYPE_RECENTLY_DELETED = "recently_deleted";
+    /** 智能分类相册：应用内端侧模型识别结果，`bucket_id` 位放类别 code。 */
+    public static final String TYPE_SMART = "smart";
 
     private String albumType = TYPE_ALL;
     private String coverUri;

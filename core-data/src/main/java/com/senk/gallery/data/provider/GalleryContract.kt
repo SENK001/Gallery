@@ -16,6 +16,7 @@ object GalleryContract {
     const val PATH_FOLDER = "folder"
     const val PATH_APP = "app"
     const val PATH_CUSTOM = "custom"
+    const val PATH_SMART = "smart"
 
     const val QUERY_CATEGORY = "category"
     const val QUERY_LIMIT = "limit"
@@ -26,6 +27,9 @@ object GalleryContract {
     const val CATEGORY_COMMON = "common"
     const val CATEGORY_MORE = "more"
     const val CATEGORY_CUSTOM = "custom"
+
+    /** 智能分类类别列表（每个非空类别一行，空类别不返回）。 */
+    const val CATEGORY_SMART = "smart"
 
     /** 「最近删除」相册行（单个，无封面；UI 放在相册页最底部）。 */
     const val CATEGORY_RECENTLY_DELETED = "recently_deleted"
@@ -97,6 +101,22 @@ object GalleryContract {
 
     fun customAlbumItemsPageUri(albumId: String, limit: Int, offset: Int): Uri =
         customAlbumItemsUri(albumId).buildUpon()
+            .appendQueryParameter(QUERY_LIMIT, limit.toString())
+            .appendQueryParameter(QUERY_OFFSET, offset.toString())
+            .build()
+
+    /**
+     * 智能分类类别内容 URI。
+     *
+     * 类别成员由 `SmartClassifyStore` 维护（应用内 SQLite，不复制媒体文件），
+     * `category` 是固定类别 code（如 `person` / `food`）。相册行里该 code 放在
+     * `bucket_id` 列（与目录相册的 bucket id 同列复用）。
+     */
+    fun smartAlbumItemsUri(category: String): Uri =
+        ALBUMS_URI.buildUpon().appendPath(PATH_SMART).appendPath(category).build()
+
+    fun smartAlbumItemsPageUri(category: String, limit: Int, offset: Int): Uri =
+        smartAlbumItemsUri(category).buildUpon()
             .appendQueryParameter(QUERY_LIMIT, limit.toString())
             .appendQueryParameter(QUERY_OFFSET, offset.toString())
             .build()

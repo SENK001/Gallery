@@ -14,7 +14,7 @@
 | 仓库 | `google()`（插件仓库限定 `com.android.*` 等组）+ `mavenCentral()`；`FAIL_ON_PROJECT_REPOS` | `settings.gradle` |
 | 打包入口 | `:main`（application）；`main-ui` / `core-data` / `common-util` 为 library | `settings.gradle` |
 
-**依赖版本策略**：全部锚定 Gradle 本地缓存中已有版本，保证可离线编译（`--offline`）；升级版本时以“本地可解析”为准，不追最新。
+**依赖版本策略**：全部锚定 Gradle 本地缓存中已有版本，保证可离线编译（`--offline`）；升级版本时以“本地可解析”为准，不追最新。**例外**：新增 `com.google.mlkit:image-labeling` 这类端侧模型依赖必须首次联网解析（模型随 AAR/APK，无运行时下载），解析成功后才纳入离线缓存；版本固定，不随最新版漂移。
 
 ## 2. 常用命令
 
@@ -139,6 +139,7 @@ versionName "1.0.0.0"
 | `androidx.lifecycle:lifecycle-runtime-ktx` | 2.11.0 | lifecycleScope |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-android` | 1.10.2 | 异步查询 |
 | `com.baidu.lbsyun:*`（map / search / util） | 8.2.0 | 地图、逆地理编码、坐标转换 |
+| `com.google.mlkit:image-labeling` | 17.0.9 | 端侧智能分类（bundled 模型，Google 专有，见 `THIRD_PARTY_NOTICES.md`） |
 | junit / androidx.test 系列 | 4.13.2 / 1.3.0 / 3.7.0 | 单元测试与仪器测试 |
 
 百度 SDK 注意事项（`libs.versions.toml` 内注释同样强调）：
@@ -146,6 +147,12 @@ versionName "1.0.0.0"
 - **三个 Artifact 必须同时声明**，各自只覆盖一部分 API：`Map`（渲染：`TextureMapView` / `BaiduMap` / `MarkerOptions`，含 4 ABI 的 `.so`）、`Search`（`GeoCoder` 逆地理编码）、`Util`（`CoordinateConverter`）。`Map` 经传递依赖会带 `base`/`common`，`Search`/`Util` **不会**，缺了会编译失败。
 - SDK 已发布到 Maven Central（`com.baidu.lbsyun`，POM 声明 Apache-2.0），**不再需要**本地 `libs/baidumap/` 与 `jniLibs.srcDir`（`.gitignore` 里保留排除规则仅为历史兜底）。
 - 初始化唯一入口与 AK 校验见 [界面与交互](ui-guide.md)（`BaiduMapSdk.ensureInitialized`）；授权许可与第三方声明见根目录 `THIRD_PARTY_NOTICES.md`。
+
+ML Kit（端侧智能分类）注意事项：
+
+- **bundled 模型**随 APK 分发，推理完全在设备本地；不需要 `google-services.json`，也不需要 Play Services 运行时下载模型。首次构建必须联网解析依赖（之后可用 `--offline`）。
+- **APK 体积**（2026-12-07 clean build 实测，arm64 Debug）：改动前 `41,107,944` 字节 → 改动后 `57,703,414` 字节，增加 **16,595,470 字节（约 16.6MB）**；主要来自 `lib/arm64-v8a/libmlkitcommonpipeline.so`（约 11MB）与 `assets/mlkit_label_default_model/…tflite`（约 3MB）。`universal` 变体会把各 ABI 的 `.so` 全打进包，体积更大，发布时优先用单 ABI 产物。
+- **隐私**：ML Kit 会向 Google 发送匿名的性能/使用指标（不发送照片内容）；隐私政策与 `THIRD_PARTY_NOTICES.md` 已说明。若后续不能接受该指标，可换 TFLite（`SmartImageLabeler` 抽象已预留），评估记录见 [开发史](history.md)。
 
 ## 8. 发布前检查
 

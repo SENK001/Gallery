@@ -9,10 +9,14 @@ import android.os.Bundle
 import android.provider.MediaStore
 import com.senk.gallery.data.entity.MediaItem
 import com.senk.gallery.data.entity.MediaObject
+import com.senk.gallery.data.smart.ClassifyCandidate
 
 object MediaStoreFetcher {
 
     val COLLECTION: Uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+
+    private val IMAGE_COLLECTION: Uri =
+        MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
 
     val MEDIA_TYPE_SELECTION: String = run {
         val image = MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE
@@ -83,6 +87,13 @@ object MediaStoreFetcher {
         MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
         MediaStore.MediaColumns.RELATIVE_PATH,
         MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
+    )
+
+    /** 智能分类扫描只读 id 与时间，不加载全量媒体字段（大库上明显更快）。 */
+    private val CLASSIFY_PROJECTION = arrayOf(
+        MediaStore.MediaColumns._ID,
+        MediaStore.MediaColumns.DATE_TAKEN,
+        MediaStore.MediaColumns.DATE_MODIFIED,
     )
 
     data class BucketInfo(
@@ -244,6 +255,47 @@ object MediaStoreFetcher {
         limit = 1,
         trashedOnly = trashedOnly,
     ).firstOrNull()
+
+    /** 智能分类扫描的照片候选（只含 id 与时间，按拍摄时间倒序）。 */
+    fun classifyCandidates(resolver: ContentResolver): List<ClassifyCandidate> {
+        val candidates = ArrayList<ClassifyCandidate>()
+        resolver.query(
+            COLLECTION,
+            CLASSIFY_PROJECTION,
+            queryArgs(
+                "${BASE_SELECTION} AND " +
+                    "${MediaStore.Files.FileColumns.MEDIA_TYPE} = " +
+                    "${MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE}",
+                null,
+                SORT_DATE_DESC,
+            ),
+            null,
+        )?.use { cursor ->
+            val idIndex = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+            val takenIndex = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_TAKEN)
+            val modifiedIndex = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+            while (cursor.moveToNext()) {
+                val id = cursor.getLong(idIndex)
+                if (id <= 0L) {
+                    continue
+                }
+                // 与 readItem 保持同一量纲：MediaStore 的 DATE_MODIFIED 是秒，统一转毫秒。
+                val modified = cursor.getLong(modifiedIndex) * 1000L
+                val taken = cursor.getLong(takenIndex)
+                candidates.add(
+                    ClassifyCandidate(
+                        id = id,
+                        dateTaken = if (taken > 0L) taken else modified,
+                        dateModified = modified,
+                    ),
+                )
+            }
+        }
+        return candidates
+    }
+
+    /** 智能分类缩略图解码使用的图片 URI。 */
+    fun imageUri(id: Long): Uri = ContentUris.withAppendedId(IMAGE_COLLECTION, id)
 
     fun scanBuckets(resolver: ContentResolver): List<BucketInfo> {
         val buckets = LinkedHashMap<String, BucketInfo>()

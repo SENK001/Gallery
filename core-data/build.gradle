@@ -27,6 +27,8 @@ dependencies {
     implementation libs.androidx.core.ktx
     implementation libs.material
     implementation libs.androidx.exifinterface
+    // 端侧智能分类：ML Kit 图片标注（bundled 模型，推理完全在设备本地）。
+    implementation libs.mlkit.image.labeling
     // MediaWriter 的复制操作是挂起函数（Dispatchers.IO / ensureActive），core-data 需要协程。
     implementation libs.kotlinx.coroutines.android
     testImplementation libs.junit

@@ -36,6 +36,12 @@ ExternalMediaProvider（core-data，exported=false + 临时授权）     ← 对
 | `album/CustomAlbumStore.kt` | 自建相册持久化（SharedPreferences + 版本化 JSON；线程安全、坏数据回退） |
 | `album/FavoriteStore.kt` | **自建收藏库**读写入口（应用私有数据，不修改系统媒体库；查询时覆盖 `is_favorite` 列；维护删除标记） |
 | `db/FavoriteDb.kt` | 收藏的 SQLite 存储（`databases/gallery_favorites.db`；v2 含 `is_trashed` 删除标记列；开发期换方案，不兼容旧 SharedPreferences 数据） |
+| `smart/SmartClassifyStore.kt` | **智能分类结果**读写入口（应用私有 SQLite；增量判断、按类别取 id/计数/封面、清理已删除媒体） |
+| `db/SmartClassifyDb.kt` | 智能分类的 SQLite 存储（`databases/gallery_smart_classify.db`；v1） |
+| `smart/SmartClassifyManager.kt` | 端侧模型前台扫描调度（增量、节流、批量落盘、`SharedFlow` 进度通知） |
+| `smart/SmartCategory.kt` | 固定类别与 ML Kit 标签精确映射（人物/动物/美食/风景/建筑/车辆/植物/文档） |
+| `smart/SmartClassifyPlanner.kt` | 纯函数增量计划：从候选照片里挑出未识别/修改时间变化的条目 |
+| `smart/SmartImageLabeler.kt` / `MlKitSmartImageLabeler.kt` | 端侧分类引擎抽象与 ML Kit bundled 适配器（README/许可见根目录） |
 | `entity/MediaObject.java`、`MediaItem.java`、`MediaSet.java` | 领域对象基类 / 媒体条目 / 相册集合 |
 | `pojo/*.java` | 具体型号（相册子类与数据包，见 §2） |
 
@@ -47,14 +53,15 @@ MediaObject                 id / uri / name / mimeType / size / dateModified
 └─ MediaSet                 相册集合（albumType / coverUri / count / data）
    └─ pojo/* 相册子类        AllItemAlbum / CameraAlbum / VideoAlbum / ScreenshotAlbum /
                             ScreenRecordAlbum / LivePhotoAlbum / FavoriteAlbum /
-                            PanoramaAlbum / FolderAlbum / ThirdPartyAlbum
+                            PanoramaAlbum / FolderAlbum / ThirdPartyAlbum / SmartAlbum
 pojo/* 数据包                LocalImage / LocalVideo / ExifData
 ```
 
 - `MediaObject.TYPE_*`：`TYPE_UNKNOWN(0) / TYPE_IMAGE(1) / TYPE_VIDEO(2)`；`MediaItem.isVideo()` 即 `mediaType == TYPE_VIDEO`。
 - `MediaItem` 字段：`mediaType / dateTaken / width / height / duration / orientation / isFavorite / isTrashed / isPending / isMotionPhoto / motionVideoLength / isPanorama / bucketId / bucketName / relativePath / ownerPackage / exif`，并提供 `copyFrom()`。
-- `MediaSet.TYPE_*` 常量：`all / camera / video / screenshot / screen_record / live / favorite / panorama / folder / third_party / custom / recently_deleted`（`recently_deleted` 为回收站专用页；`custom` 为自建相册）。
+- `MediaSet.TYPE_*` 常量：`all / camera / video / screenshot / screen_record / live / favorite / panorama / folder / third_party / custom / recently_deleted / smart`（`recently_deleted` 为回收站专用页；`custom` 为自建相册；`smart` 为端侧智能分类类别）。
 - **自建相册行**复用 `AlbumColumns`：`_id = "custom:<uuid>"`、`album_type = custom`、`bucket_id = <uuid>`（该列在 custom 行里承载自建相册 id）、`item_count = 成员数`。
+- **智能分类行**同样复用 `AlbumColumns`：`_id = "smart:<category>"`、`album_type = smart`、`bucket_id = <category>`、`item_count = 分类库中该类别条数`、`cover_uri = 该类别最新可见条目`；类别名是固定中文名（`人物` / `动物` / …）。
 - 时间字段统一为**毫秒**；`size` 为字节；`duration` 为毫秒（继承自 MediaStore 口径）。
 
 ## 3. Provider 契约
@@ -68,13 +75,14 @@ authority：`com.senk.gallery.data.provider`（见 `core-data/src/main/AndroidMa
 | `content://…/media` | `limit`, `offset` | `Columns.ALL` 游标 | 照片页全量列表（图片+视频，拍摄时间倒序） |
 | `content://…/media/{id}` | — | 同上（0 或 1 行） | 单个媒体条目 |
 | `content://…/media/{id}/exif` | — | `ExifColumns.ALL`（恒 1 行） | 详情页 EXIF；非图片或读取失败时各列兜底默认值 |
-| `content://…/albums` | `category=common\|more\|custom\|recently_deleted` | `AlbumColumns.ALL` | 相册列表；缺省 `common`；`recently_deleted` 固定返回 0 或 1 行（无封面），供相册页底部入口使用 |
+| `content://…/albums` | `category=common\|more\|custom\|recently_deleted\|smart` | `AlbumColumns.ALL` | 相册列表；缺省 `common`；`recently_deleted` 固定返回 0 或 1 行（无封面），供相册页底部入口使用；`smart` 只返回非空智能类别行 |
 | `content://…/albums/{type}` | `limit`, `offset` | `Columns.ALL` | 相册内容；`{type}` 为「常用」项 |
 | `content://…/albums/folder/{bucketId}` | `limit`, `offset` | 同上 | 目录相册内容（`bucketId` 经 `Uri.decode`） |
 | `content://…/albums/app/{packageName}` | `limit`, `offset` | 同上 | 三方应用相册内容（`packageName` 经 `Uri.decode`） |
 | `content://…/albums/custom/{albumId}` | `limit`, `offset` | 同上 | **自建相册内容**：按 store 内加入顺序分页查询 MediaStore |
+| `content://…/albums/smart/{category}` | `limit`, `offset` | 同上 | **智能分类内容**：按分类库中该类别的 id 集合查询 MediaStore，按拍摄时间倒序分页 |
 
-构造辅助（`GalleryContract`）：`mediaPageUri(limit, offset)`、`mediaUri(id)`、`exifUri(id)`、`albumsUri(category)`、`albumItemsUri(type)`、`albumItemsPageUri(type, limit, offset)`、`folderAlbumItemsUri(bucketId)`、`appAlbumItemsUri(packageName)`、`customAlbumItemsUri(albumId)`（均含分页版本）。实际拼 URL 时优先用这些函数，不要手写字符串。
+构造辅助（`GalleryContract`）：`mediaPageUri(limit, offset)`、`mediaUri(id)`、`exifUri(id)`、`albumsUri(category)`、`albumItemsUri(type)`、`albumItemsPageUri(type, limit, offset)`、`folderAlbumItemsUri(bucketId)`、`appAlbumItemsUri(packageName)`、`customAlbumItemsUri(albumId)`、`smartAlbumItemsUri(category)`（均含分页版本）。实际拼 URL 时优先用这些函数，不要手写字符串。
 
 MIME（`getType`）：`media` → `vnd.android.cursor.dir/vnd.gallery.media`；`media/{id}` → `…/cursor.item/…`；`media/{id}/exif` → `…/cursor.item/vnd.gallery.exif`；`albums` → `…/cursor.dir/vnd.gallery.album`；各相册内容 → 媒体 dir。
 
@@ -99,7 +107,7 @@ MIME（`getType`）：`media` → `vnd.android.cursor.dir/vnd.gallery.media`；`
 | `is_motion_photo` | 0/1 |
 | `motion_video_length` | 内嵌视频字节数（0 = 未知） |
 | `is_panorama` | 0/1 |
-| `bucket_id` / `bucket_name` | 相册桶（custom 行的 `bucket_id` = 自建相册 UUID） |
+| `bucket_id` / `bucket_name` | 相册桶（custom 行的 `bucket_id` = 自建相册 UUID；smart 行的 `bucket_id` = 类别 code） |
 | `relative_path` | 相对路径（如 `DCIM/Camera/`） |
 | `owner_package` | 归属应用（对其他应用通常不可见，见 §7 旧坑说明） |
 
@@ -110,7 +118,7 @@ MIME（`getType`）：`media` → `vnd.android.cursor.dir/vnd.gallery.media`；`
 ### 3.3 分发与写操作
 
 - `query` 按 `UriMatcher` 分发到 `MediaStoreFetcher` / `AlbumResolver` / `ExifFetcher`；结果统一 `setNotificationUri(CONTENT_URI)`；未知 URI 返回 `null`。
-- **`UriMatcher` 按子节点注册顺序匹配**：`albums/folder/*`、`albums/app/*`、`albums/custom/*` 必须先于通配的 `albums/*` 注册（`GalleryProvider` 已按此顺序，「具体在前、通配在后」，改动注册处时不要打乱）。
+- **`UriMatcher` 按子节点注册顺序匹配**：`albums/folder/*`、`albums/app/*`、`albums/custom/*`、`albums/smart/*` 必须先于通配的 `albums/*` 注册（`GalleryProvider` 已按此顺序，「具体在前、通配在后」，改动注册处时不要打乱）。
 - `update` 仅支持 `media/{id}`：从 `ContentValues` 读 `is_favorite`，写入应用内自建收藏库 `FavoriteStore`（**不再写 MediaStore**），成功后 `notifyChange`。查看器/多选动作因此不需要 `RecoverableSecurityException` 系统授权流程（2026-10-19 变更）。
 - `insert` / `delete` 一律抛 `UnsupportedOperationException`；`call()` 未实现。写入路径见 §6。
 
@@ -125,12 +133,17 @@ MediaStore.Files(外置卷) 变化
 
 自建相册变化（CustomAlbumStore）/ 物理复制完成（MediaWriter）
    → 调用方显式 notifyChange(根 URI)
+
+智能分类结果批次落盘（SmartClassifyManager）
+   → 进程内 SharedFlow<Unit>（不 notify 根 URI）
+   → AlbumsFragment 收集后 refresh()（照片页不受影响、不回顶）
 ```
 
-注意两点：
+注意三点：
 
 1. 观察目标是**根 URI**（不是具体子路径），任何媒体库变化都会触发整页重载；照片页重载会回到顶部（这也是验证时截图不要写进 `/sdcard` 的原因，见 [验证方法与判据](verification.md)）。
 2. `query` 返回的游标带 `setNotificationUri`，但 UI 侧目前自建 `ContentObserver` 监听根 URI，两条路径等效。
+3. **智能分类是唯一不走根 URI 的变化源**：扫描每批结果落盘只发进程内 `SharedFlow`，`AlbumsFragment` 收集后刷新；这样分类进度不会触发照片页 `loadPage(reset = true)` 回顶。
 
 ## 4. MediaStore 抓取（MediaStoreFetcher）
 
@@ -156,6 +169,7 @@ MediaStore.Files(外置卷) 变化
 - **`count()`**：先 `count(*)` 聚合投影；提供方不支持聚合时回退为读 `_id` 列数行数。
 - **`scanBuckets()`**：一次扫描全部媒体，按 `bucket_id` 聚合成 `BucketInfo`（数量、是否含图/视频、最新封面、`relative_path`、`owner_package`），供「更多」相册使用。
 - 其他：`queryMedia`（分页列表）、`queryMediaById`、`queryItems`（条件查询→`List<MediaItem>`）、`queryItemsCursor`（→`MatrixCursor`）、`latestItem`（取最新一条做封面）。
+- **智能分类专用**：`classifyCandidates(resolver)` 只投影 `_ID / DATE_TAKEN / DATE_MODIFIED`，筛选 `media_type = image` 且 `BASE_SELECTION`，返回 `List<ClassifyCandidate>`（`smart` 包，纯 Long 字段，供 JVM 单测的增量计划使用）；`imageUri(id)` 返回 `MediaStore.Images` 的媒体 URI，供 `loadThumbnail` 解码。
 
 ## 5. 相册归类（AlbumResolver）
 
@@ -197,19 +211,28 @@ MediaStore.Files(外置卷) 变化
 | `folder` | `bucket_id = ?` |
 | `third_party` | 先做同样的桶分组取该包的桶集合，`bucket_id IN (…)`；桶集合为空时回退 `owner_package = ?` |
 | `custom` | 按 store 加入顺序的 id 集合（见 §5.2） |
+| `smart` | 按 `SmartClassifyStore.ids(category)` 的 id 集合查 MediaStore，按拍摄时间倒序分页（与收藏共用「>900 条内存分页」路径） |
 | `favorite` | 按 `FavoriteStore` 的 id 集合查 MediaStore，按拍摄时间倒序分页（id 超过 900 时退化为全量取回后内存分页） |
 | `recently_deleted` | `TRASH_SPEC` 的 `TRASH_SELECTION` + `QUERY_ARG_MATCH_TRASHED = MATCH_ONLY`（MediaProvider 默认过滤 trashed，仅 SQL 条件取不到） |
 | 常用类型 | 直接使用 §5.1 表的筛选串；未知类型回退为「全部」 |
 
 分页参数与 `media` 一致；结果行为 `Columns.ALL`。
 
-### 5.5 相册行（`AlbumColumns`）构造
+### 5.5 智能分类（`category=smart`）
 
-- `_id` = `albumType + ":" + (bucketId ?: packageName ?: "")`，作为相册在列表里的稳定键（目录相册用桶 ID，三方相册用包名，自建相册用 UUID）。
-- 三方/目录/自建相册的 `bucket_id` / `owner_package` / `relative_path` 分别填充，常用相册该三列为空。
-- `AlbumResolver.albumItemsUri(type, bucketId, packageName)` 帮助调用方选择 `folder/…`、`app/…`、`custom/…` 或普通路径。
+- 类别固定 8 个，声明顺序即展示顺序：人物 / 动物 / 美食 / 风景 / 建筑 / 车辆 / 植物 / 文档；类别 code 分别为 `person / animal / food / scenery / building / vehicle / plant / document`。
+- 只有 `count > 0` 的类别返回行；空类别、整个分类库为空时返回空列表（相册页据此隐藏整个「智能分类」分区）。
+- 行字段：`_id = "smart:<category>"`、`album_type = smart`、`album_name = 类别中文名`、`cover_uri = 该类别下拍摄时间最新的可见条目（最多回退 8 条已删除旧封面）`、`item_count = 分类库计数`、`bucket_id = category`。
+- 内容查询：`SmartClassifyStore.ids(category)` → `_id IN (...)`（>900 时分块取回、内存排序分页）；只返回 `BASE_SELECTION` 下仍可见的媒体，已删除/回收站条目自动跳过。
+- 分类库异常时，列表行与内容查询都返回空，不影响「常用 / 我的相册 / 更多 / 最近删除」。
 
-## 6. 应用内数据与写入（自建相册 / 收藏 / 复制）
+### 5.6 相册行（`AlbumColumns`）构造
+
+- `_id` = `albumType + ":" + (bucketId ?: packageName ?: "")`，作为相册在列表里的稳定键（目录相册用桶 ID，三方相册用包名，自建相册用 UUID，智能分类用类别 code）。
+- 三方/目录/自建/智能分类相册的 `bucket_id` / `owner_package` / `relative_path` 分别填充，常用相册该三列为空。
+- `AlbumResolver.albumItemsUri(type, bucketId, packageName)` 帮助调用方选择 `folder/…`、`app/…`、`custom/…`、`smart/…` 或普通路径。
+
+## 6. 应用内数据与写入（自建相册 / 收藏 / 复制 / 智能分类）
 
 ### 6.1 CustomAlbumStore（自建相册，逻辑集合）
 
@@ -266,6 +289,39 @@ MediaStore.Files(外置卷) 变化
 - 失败/取消：`finally` 删除刚插入的 pending 行，返回成功/失败计数与失败 id；结束后显式 `notifyChange(根 URI)`。
 - 目标路径：相机 = `DCIM/Camera/`；文件夹相册 = 该相册的 `relative_path`（如 `Pictures/douyin/comment/`）。
 
+### 6.4 智能分类库（SmartClassifyStore + SmartClassifyManager）
+
+- 位置：`core-data/.../smart/`（`SmartClassifyStore` / `SmartClassifyManager` / `SmartCategory` / `SmartImageLabeler`）+ `core-data/.../db/SmartClassifyDb.kt`。
+- 语义：端侧模型对**照片**做内容分类，结果只保存媒体 id 与类别，不复制媒体文件、不上传照片或结果；视频不参与。
+- 存储：**SQLite** `databases/gallery_smart_classify.db`，v1：
+
+  ```sql
+  CREATE TABLE classification (
+    media_id      INTEGER PRIMARY KEY NOT NULL,
+    category      TEXT,                          -- 类别 code；NULL = 已识别但未命中
+    confidence    REAL NOT NULL DEFAULT 0,
+    labels        TEXT,                          -- 诊断用：top 3 "label:score"
+    media_date    INTEGER NOT NULL DEFAULT 0,    -- 拍摄时间毫秒（封面排序）
+    date_modified INTEGER NOT NULL,              -- 毫秒；增量判断
+    updated_at    INTEGER NOT NULL
+  );
+  CREATE INDEX idx_classification_category_date
+    ON classification(category, media_date DESC);
+  ```
+
+  `SmartClassifyStore` API：`knownDateModified()` / `upsertBatch()` / `pruneNotIn(ids)` / `countsByCategory()` / `latestIds(category, n)` / `ids(category)`。
+- **扫描（`SmartClassifyManager`）**：
+  - 触发：`MainActivity.onStart`（媒体权限已授予）→ `start()`；`onStop` → `pause()`。只在应用前台扫描，无 WorkManager/后台常驻。
+  - 候选：`MediaStoreFetcher.classifyCandidates`（只查 `_ID / DATE_TAKEN / DATE_MODIFIED`，图片且 `BASE_SELECTION`）。
+  - 增量：`knownDateModified()` 与候选的 `date_modified` 比较；未识别或修改时间变化才重新推理；每轮 `pruneNotIn` 清掉已删除/回收站/权限变化后不可见的旧行。
+  - 推理：逐张 `ContentResolver.loadThumbnail(uri, 320×320)` → `SmartImageLabeler` → `SmartCategory.resolve`（精确标签匹配，最高置信度）；未命中写 `category = NULL`，避免重复识别；单张失败跳过、下次前台重试。
+  - 节流：单协程顺序、每张 `delay(30)`、每 20 条事务落盘；取消时 `NonCancellable` 落盘最后一批。
+  - 进度：进程内 `SharedFlow<Unit>`，最多每 2 秒一次、结束强制一次；**不 notify Provider 根 URI**，避免照片页回顶。
+- **标签映射**：ML Kit `image-labeling:17.0.9` bundled 模型的 400 个英文标签（内嵌 `labels-en.txt`）按类别精确匹配，不做子串匹配（`Hot dog` 属于美食，不是动物）；未列入的标签不分类。TFLite 若替换引擎，需要另建 ImageNet 标签表（见 `docs/history.md` 的评估记录）。
+- **隐私/许可**：ML Kit 推理在设备本地，模型随 APK；`main` Manifest 移除了 ML Kit 自带的 `MlKitInitProvider`（它会在进程启动时初始化），改为同意政策且授予媒体权限后、首次扫描时手动 `MlKit.initialize()`。ML Kit 会向 Google 发送匿名性能/使用指标（不含照片），第三方声明与隐私政策已披露。引擎抽象允许后续换 TFLite。
+- **备份**：`gallery_smart_classify.db` 是设备相关的派生数据（MediaStore id 跨设备不稳定），在 `backup_rules.xml` 与 `data_extraction_rules.xml` 中排除；即使残留，`date_modified` 不同会触发重新识别。
+- 已知限制：只分类照片、只在前台扫描；准确率取决于模型；类别计数在下一次 prune 前可能短暂偏大；无手动纠正/反馈入口；选图页与「添加到」页不把智能类别作为来源。
+
 ## 7. 对外代理 Provider（ExternalMediaProvider）
 
 - authority：`com.senk.gallery.external`（`exported=false` + `grantUriPermissions=true`）。
@@ -306,3 +362,4 @@ MediaStore.Files(外置卷) 变化
 - XMP 无文件回退（§8）；缩略图/EXIF 均无磁盘缓存。
 - 自建相册成员不主动 prune（§6.1 已知限制）；复制写入是尽力去重（并发写入/provider 规范化差异下仍可能被系统改名）。
 - 收藏是应用内自建库（§6.2）：系统相册不显示本应用收藏，旧系统收藏标记不导入；卸载/清除数据后收藏记录丢失。
+- 智能分类是应用内自建库（§6.4）：只对照片、只在前台扫描；类别计数在下一次 prune 前可能短暂偏大；卸载/清除数据后分类结果丢失；无手动纠正/反馈入口。

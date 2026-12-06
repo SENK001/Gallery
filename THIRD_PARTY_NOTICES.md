@@ -119,7 +119,7 @@
 
 ## 5. 百度地图 SDK —— 专有软件，**不由本项目授权**
 
-**这是本项目中唯一非开源的组件，请特别留意。**
+**这是本项目中两个非开源组件之一（另一个是 Google ML Kit，见 §6），请特别留意。**
 
 | 项目 | 内容 |
 |---|---|
@@ -140,7 +140,28 @@
 
 ---
 
-## 6. 其他说明
+## 6. Google ML Kit 图片标注（智能分类）—— 专有软件，**不由本项目授权**
+
+智能分类使用 Google ML Kit 的 **bundled 图片标注**模型，模型随 APK 分发、推理在设备本地完成。
+
+| 项目 | 内容 |
+|---|---|
+| 组件 | `com.google.mlkit:image-labeling:17.0.9`（bundled 模型） |
+| 版权 | Google LLC |
+| 引入方式 | 由 Gradle 在**构建时**从 Google Maven 下载，**不存放在本仓库中** |
+| 随包内容 | SDK 代码、`assets/mlkit_label_default_model/mobile_ica_8bit_with_metadata_tflite`（约 3MB）、`libmlkitcommonpipeline.so`（arm64 约 11MB）等 |
+| 许可 | [ML Kit Terms of Service](https://developers.google.com/ml-kit/terms)；**不是 Apache-2.0** |
+
+**声明：**
+
+1. **本项目不对 ML Kit 主张任何授权，也不对其进行再许可。** 本项目的 Apache-2.0 授权仅覆盖本项目自有的源代码与资源，明确不覆盖 ML Kit 及其模型。
+2. ML Kit 的图片处理在设备本地完成，**不会把照片或分类结果发送到 Google 服务器**；但 ML Kit 会向 Google 发送匿名的性能与使用指标（不含照片内容）。使用/分发本应用时需在隐私政策中披露该指标，并自行确认符合当地隐私法规与 [ML Kit 服务条款](https://developers.google.com/ml-kit/terms)。
+3. 任何人构建、使用或分发本项目时，须自行遵守 ML Kit 服务条款，并自行确认商业用途/再分发场景是否获授权。
+4. 若后续替换为 TFLite/LiteRT 等开源引擎，应同步更新本节与隐私政策。
+
+---
+
+## 7. 其他说明
 
 - **应用名称与图标**：本项目为个人学习/作品项目。项目名 "Gallery" 为通用词，未主张商标权。应用图标为自绘，不含第三方美术素材。
 - **设计参考**：底部胶囊导航栏、隐私同意页在**视觉布局**上参考了高德地图与 MIUI/HyperOS 系统应用，属设计风格借鉴，**未复制其代码、资源文件或图标路径数据**。

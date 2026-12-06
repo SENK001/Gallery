@@ -108,6 +108,47 @@
                             style="@style/TextAppearance.Gallery.SettingsRowValue" />
                     </LinearLayout>
 
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginStart="16dp"
+                        style="@style/Widget.Gallery.SettingsDivider" />
+
+                    <LinearLayout
+                        android:id="@+id/settings_smart_classify_row"
+                        style="@style/Widget.Gallery.SettingsRow"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content">
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="@string/settings_smart_classify"
+                                style="@style/TextAppearance.Gallery.SettingsRowTitle" />
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="@string/settings_smart_classify_summary"
+                                style="@style/TextAppearance.Gallery.SettingsRowSummary" />
+                        </LinearLayout>
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/settings_smart_classify_switch"
+                            style="@style/Widget.Gallery.SettingsSwitch"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="12dp"
+                            android:contentDescription="@string/settings_smart_classify" />
+                    </LinearLayout>
+
                 </LinearLayout>
 
             </com.google.android.material.card.MaterialCardView>

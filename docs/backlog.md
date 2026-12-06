@@ -27,7 +27,7 @@ Provider 的 `insert` / `delete` 抛 `UnsupportedOperationException`、`call()` 
 
 | 项 | 现状 |
 |---|---|
-| 自动化测试 | 单元测试覆盖：`XmpParser`（8）、`CoordConverter`（4）、`SelectionState`（7）、4 个模板占位 = 23；**无仪器测试/UI 自动化**，UI 行为靠真机手测 + 截图脚本（方法见 [验证方法与判据](verification.md)） |
+| 自动化测试 | 单元测试覆盖：`XmpParser`（8）、`CoordConverter`（4）、`SelectionState`（9）、`SmartCategory`（15）、`SmartClassifyPlanner`（5）、`GallerySettings`（6）、4 个模板占位 = 51；**无仪器测试/UI 自动化**，UI 行为靠真机手测 + 截图脚本（方法见 [验证方法与判据](verification.md)） |
 | 设备覆盖 | 仅 Redmi / Android 16 真机（1280×2772）+ Android 16 x86_64 模拟器；第二台 ROM、平板/折叠屏、`fontScale > 1`、横屏未验证 |
 | 深色模式 | 应用主题整体已适配（含宫格/多选/选图/添加到，2026-10-19 真机截图抽查）；**地图页除外**——百度 `TextureMapView` 底图不跟随 `uiMode`，写死的工具栏/底卡无法单独改深色 |
 | 查看器沉浸态 | 深色底与主题正交，当前只确认了非沉浸态的主题表现；**沉浸态详情面板合成异常**：本机型直接展开的面板不参与合成（看不见）却仍接收触摸，已改为「沉浸中上划先退出沉浸再展开」规避（2026-10-20），未深挖 SurfaceView/系统合成的根因，也未在第二台设备复验 |

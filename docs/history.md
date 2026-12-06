@@ -1286,3 +1286,29 @@ androidComponents { onVariants(selector().all()) { variant ->
 
 **已知限制**：只对照片、只在前台扫描；首次大库需数分钟；类别计数在下一轮 prune 前可能短暂偏大；无手动纠正/反馈；选图页/添加到页不把智能类别作为来源；ML Kit 会发送匿名指标。
 
+
+---
+
+## 2026-12-07 同步主线（智能分类）并增加智能分类开关
+
+**背景（用户要求）**：同步主线代码，并给智能分类增加开关。
+
+**同步**：主线 `7da3134 feat(core-data): 相册页智能分类（端侧 ML Kit）` 已包含完整端侧分类链路与相册页分区。本地设置页分支（`feat(ui): 设置页…`）rebase 到该提交上；冲突集中在 `docs/backlog.md` / `docs/history.md` / `docs/ui-guide.md` / `docs/verification.md`，按「两份内容都保留 + 测试/颜色计数取合并后值」解决：设置页分区与智能分类分区并列，单测 45 → 51，颜色 31 → 33（新增两个开关 ColorStateList）。
+
+**实现**：
+
+- `GallerySettings` 新增 `smart_classify_enabled`（缺省 **true**，保持主线行为）与 `shouldRunSmartClassify(enabled, hasMediaPermission)` 纯函数，统一「开关 + 媒体权限」门控；
+- 设置页「显示」组新增 `MaterialSwitch`：标题「智能分类」+ 说明「在相册页按照片内容自动分类（设备本地处理）」；整行可点，开关切换即写入 prefs。轨道/拇指用 `settings_switch_track` / `settings_switch_thumb` 两个 ColorStateList（品牌主色 + 分隔线色 + 主色内容色），深浅色自动适配；
+- `MainActivity`：`onStart` 与权限授予回调改用 `shouldRunSmartClassify` 门控；`onResume` 检测开关变化——关闭时 `SmartClassifyManager.pause()`、开启时按权限重启扫描，并刷新相册页分区；
+- `AlbumsFragment`：开关关闭时完整刷新不查询 `CATEGORY_SMART`、分类批次通知只清空分区（不重查）；重新打开后按最近一次分类结果恢复显示；
+- 隐私政策在「照片与视频」段落补充「可在设置页的『智能分类』开关中随时关闭」。
+
+**真机验证（Redmi 25053RT47C / Android 17 / SDK 37 / 1280×2772）**：
+
+- 默认开关打开：相册页「智能分类」分区与 8 个类别正常显示；设置页开关为选中态（截图确认蓝色轨道 + 白色拇指）；
+- 关闭：`gallery_settings.xml` 写入 `smart_classify_enabled=false`；返回相册页后「智能分类」标题与卡片消失；`logcat -s SmartClassify` 不再出现新的 `scan start`；
+- 关闭状态 `am force-stop` 冷启动：相册页仍无智能分类分区，`SmartClassify` 日志为空（未初始化/未扫描）；
+- 重新打开：分类分区立即恢复（复用已有分类库），日志出现 `scan start: candidates=250, pending=0`（不重复识别）；
+- `adb logcat -d -b crash | grep senk` 无本应用记录。
+
+**门禁**：`:main:assembleArm64Debug` BUILD SUCCESSFUL；单元测试 **51/51**（新增 `GallerySettingsTest` 的门控用例，设置页测试共 6 个）；lint **0 error / 3 warning**；颜色校验 **33 色成对**、无悬空引用。

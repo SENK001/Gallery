@@ -23,9 +23,9 @@ CI（推送 GitHub 自动运行，见 [构建与发布 §9](build-and-release.md
 | 项 | 通过线 |
 |---|---|
 | 构建 | BUILD SUCCESSFUL，冷编译任务真实执行 |
-| 单元测试 | **50/50** 全绿（2026-12-07 基线；见 §2） |
+| 单元测试 | **51/51** 全绿（2026-12-07 基线；见 §2） |
 | lint | **0 error** / 3 warning（2026-10-19 基线：`UnusedResources` ×1、`UselessParent` ×2，均为历史遗留）；无「与本次改动相关」的新条目 |
-| 颜色校验 | `OK —— 31 个颜色全部成对定义，且无悬空引用。`（新增颜色时总数会变，以脚本输出为准） |
+| 颜色校验 | `OK —— 33 个颜色全部成对定义，且无悬空引用。`（新增颜色/状态列表时总数会变，以脚本输出为准） |
 | 崩溃 | `adb logcat -d -b crash` 中无 `com.senk.gallery` |
 
 lint 的版本检查类告警（`GradleDependency` / `NewerVersionAvailable`）会随联网查 Maven 新版而漂移，凡出现在 `libs.versions.toml` 的此类条目与代码改动无因果关系，按「文件位置」排除。
@@ -39,10 +39,10 @@ lint 的版本检查类告警（`GradleDependency` / `NewerVersionAvailable`）�
 | `SmartClassifyPlannerTest` | core-data | 5 | 未知 id 待识别、未变化跳过、`date_modified` 变化重新识别、候选顺序保持、空候选 |
 | `CoordConverterTest` | common-util | 4 | 上海/深圳/北京 WGS-84→GCJ-02 数值（1e-6 容差）、境外坐标保持不变 |
 | `SelectionStateTest` | main-ui | 9 | 多选状态机：进入/退出、点击切换与点选顺序、`maxCount` 上限、全选、按 id 过滤旧条目、监听器通知与异常隔离 |
-| `GallerySettingsTest` | main-ui | 5 | 设置读取校验：宫格列数默认 / 合法 / 非法回退，主题字符串解析与未知值回退「跟随系统」 |
+| `GallerySettingsTest` | main-ui | 6 | 设置读取校验：宫格列数默认 / 合法 / 非法回退，主题字符串解析与未知值回退「跟随系统」，智能分类门控（开关 + 权限） |
 | `ExampleUnitTest` × 4 | 4 模块 | 4 | 模板占位（工程脚手架，无业务断言） |
 
-共 **50** 个 `@Test`。当前 **没有连接仪器（instrumentation）测试与 UI 自动化测试**；UI 行为靠 §4 真机手测 + §5/§6 判据。
+共 **51** 个 `@Test`。当前 **没有连接仪器（instrumentation）测试与 UI 自动化测试**；UI 行为靠 §4 真机手测 + §5/§6 判据。
 
 ## 3. 静态检查：颜色成对（`scripts/check-color-pairs.py`）
 
@@ -127,7 +127,7 @@ $ADB shell am start -a com.senk.gallery.action.VIEW_IMAGE \
 - 收藏存储（SQLite）：收藏 1 张 → `am force-stop` 重启 → 计数保持；`run-as` 拉取 `databases/gallery_favorites.db` 可看到 `favorites` 表与记录；自建相册（SharedPreferences 存储）不受影响；旧 SharedPreferences 收藏数据不兼容（开发期换方案，直接丢弃）
 - 添加到：自建相册逻辑加入、相机/文件夹相册物理复制（进度、结果、相册计数变化）
 - 统一对话框（`GalleryDialog`）：新建相册输入弹窗、相册删除确认、最近删除「清空」确认、隐私政策正文、添加到复制进度均应显示 28dp 圆角卡片 + 胶囊按钮（取消=中性灰、确认=品牌蓝、危险操作=红色）；深色模式下成对适配；输入型弹窗自动聚焦并弹出键盘、键盘「完成」等同确定、重名时错误显示在输入框下方且弹窗不关闭；点外部/返回键可关闭（进度弹窗除外）
-- 设置页（2026-12-07）：照片页 / 相册页普通态标题栏「⋯」→「设置」；上划照片页后溢出图标为白色可见；多选态入口消失；设置页显示「显示 / 隐私 / 关于」三组，主题摘要、列数摘要、版本号正确；主题切换三种选项，主界面 / 设置页 / 隐私页 / 最近删除页 / 查看器 / 播放器均按新主题显示，冷启动保持；宫格列数切 3 / 5 后返回照片页立即变化，相册详情 / 最近删除 / 选图页使用新列数；隐私政策弹窗可滚动、可关闭；权限管理跳系统应用详情；版本号与 `dumpsys package com.senk.gallery | grep versionName` 一致
+- 设置页（2026-12-07）：照片页 / 相册页普通态标题栏「⋯」→「设置」；上划照片页后溢出图标为白色可见；多选态入口消失；设置页显示「显示 / 隐私 / 关于」三组，主题摘要、列数摘要、版本号正确；主题切换三种选项，主界面 / 设置页 / 隐私页 / 最近删除页 / 查看器 / 播放器均按新主题显示，冷启动保持；宫格列数切 3 / 5 后返回照片页立即变化，相册详情 / 最近删除 / 选图页使用新列数；智能分类开关关闭后相册页「智能分类」分区消失、重新打开后恢复，冷启动保持；隐私政策弹窗可滚动、可关闭；权限管理跳系统应用详情；版本号与 `dumpsys package com.senk.gallery | grep versionName` 一致
 - 选图页：外部 PICK_IMAGE 进入、单选/多选/上限、照片/相册双 tab、相册内分类进出、完成回传
 - 外部大图：VIEW_IMAGE 打开、退出无崩溃；外部调用测试壳的代理 URI 可读
 - 查看器：翻页 / 沉浸 / 上划详情面板 / EXIF / 地图卡片 / 逆地理编码 / 收藏（应用内自建库，不弹系统授权）
@@ -181,6 +181,7 @@ $ADB logcat -s SmartClassify
 6. 飞行模式下安装后分类仍可进行（模型 bundled）。
 7. `adb logcat -d -b crash | grep senk` 无本应用崩溃。
 8. 隐私：未同意时不初始化 ML Kit；Manifest 中 `MlKitInitProvider` 已移除，`MlKit.initialize()` 只在媒体权限授予后的首次扫描中调用（代码/合并 Manifest 复核）。
+9. 设置页「智能分类」开关关闭后：相册页不出现「智能分类」标题与卡片；`SmartClassify` 日志不再出现新的 `scan start`；冷启动保持关闭；重新打开后分区恢复、按增量继续扫描（已分类结果保留）。
 
 > **真机验证（2026-12-07，25053RT47C / Android 17 / SDK 37）**：安装 arm64 Debug 后启动正常；`candidates=250, labeled=250, failed=0`（库内 250 张图片、7 个视频；分类结果 250/250 为图片、0 个视频）；相册页实测分区顺序「常用 → 智能分类 → 我的相册 → 更多」，8 个类别名/计数与分类库一致（风景 55、建筑 45、动物 42、文档 39、人物 22、植物 16、车辆 16、美食 5、未命中 10）；点「人物」进入详情标题「人物」、22 个格子；重启 `pending=0`，删库后 `pending=250`；扫描期间照片页滚动位置不变；`logcat -b crash` 无本应用记录；移除 `MlKitInitProvider` 后手动 `MlKit.initialize()` 的扫描链路正常。**未验证**：分类准确率（无标注样本集）、无 GMS/其它 ROM/ABI、空库隐藏分区的运行时表现（代码路径保证）、首次同意前不初始化（Manifest 静态复核）、功耗/温度。
 

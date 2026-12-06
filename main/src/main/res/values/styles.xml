@@ -92,6 +92,11 @@
         <item name="android:textColor">@color/gallery_text_secondary</item>
     </style>
 
+    <!-- 带说明的开关行：标题下方的次要说明 -->
+    <style name="TextAppearance.Gallery.SettingsRowSummary" parent="TextAppearance.Material3.BodySmall">
+        <item name="android:textColor">@color/gallery_text_secondary</item>
+    </style>
+
     <!-- 设置分组卡片：圆角、零 elevation，用 sheet 底色与页面内容底色区分 -->
     <style name="Widget.Gallery.SettingsCard" parent="Widget.Material3.CardView.Filled">
         <item name="cardBackgroundColor">@color/gallery_surface_sheet</item>
@@ -119,6 +124,15 @@
         <item name="android:background">@null</item>
         <item name="android:clickable">false</item>
         <item name="android:focusable">false</item>
+    </style>
+
+    <!--
+      设置页开关：轨道用品牌主色（选中）/ 分隔线色（未选中），
+      拇指用主色之上的内容色（选中）/ 次要文字色（未选中），深浅色均走色板。
+    -->
+    <style name="Widget.Gallery.SettingsSwitch">
+        <item name="thumbTint">@color/settings_switch_thumb</item>
+        <item name="trackTint">@color/settings_switch_track</item>
     </style>
 
     <!-- 卡片内行间分隔线 -->

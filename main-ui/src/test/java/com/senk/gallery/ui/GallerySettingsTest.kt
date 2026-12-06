@@ -1,6 +1,8 @@
 package com.senk.gallery.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -42,5 +44,13 @@ class GallerySettingsTest {
         assertEquals(GallerySettings.ThemeMode.SYSTEM, GallerySettings.parseThemeMode(""))
         assertEquals(GallerySettings.ThemeMode.SYSTEM, GallerySettings.parseThemeMode("unknown"))
         assertEquals(GallerySettings.ThemeMode.SYSTEM, GallerySettings.parseThemeMode("DARK"))
+    }
+
+    @Test
+    fun shouldRunSmartClassify_requiresEnabledAndPermission() {
+        assertTrue(GallerySettings.shouldRunSmartClassify(enabled = true, hasMediaPermission = true))
+        assertFalse(GallerySettings.shouldRunSmartClassify(enabled = true, hasMediaPermission = false))
+        assertFalse(GallerySettings.shouldRunSmartClassify(enabled = false, hasMediaPermission = true))
+        assertFalse(GallerySettings.shouldRunSmartClassify(enabled = false, hasMediaPermission = false))
     }
 }

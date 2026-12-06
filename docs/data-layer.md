@@ -312,6 +312,7 @@ MediaStore.Files(外置卷) 变化
   `SmartClassifyStore` API：`knownDateModified()` / `upsertBatch()` / `pruneNotIn(ids)` / `countsByCategory()` / `latestIds(category, n)` / `ids(category)`。
 - **扫描（`SmartClassifyManager`）**：
   - 触发：`MainActivity.onStart`（媒体权限已授予）→ `start()`；`onStop` → `pause()`。只在应用前台扫描，无 WorkManager/后台常驻。
+  - 设置开关：`GallerySettings.isSmartClassifyEnabled` 为 false 时 `MainActivity` 不启动扫描、`AlbumsFragment` 不查询/显示分类分区；已产生的分类结果保留，重新打开开关后按增量继续。
   - 候选：`MediaStoreFetcher.classifyCandidates`（只查 `_ID / DATE_TAKEN / DATE_MODIFIED`，图片且 `BASE_SELECTION`）。
   - 增量：`knownDateModified()` 与候选的 `date_modified` 比较；未识别或修改时间变化才重新推理；每轮 `pruneNotIn` 清掉已删除/回收站/权限变化后不可见的旧行。
   - 推理：逐张 `ContentResolver.loadThumbnail(uri, 320×320)` → `SmartImageLabeler` → `SmartCategory.resolve`（精确标签匹配，最高置信度）；未命中写 `category = NULL`，避免重复识别；单张失败跳过、下次前台重试。

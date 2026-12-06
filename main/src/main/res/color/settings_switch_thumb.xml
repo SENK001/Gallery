@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  设置页启动/关闭开关的拇指色：选中 = 品牌主色之上的内容色（浅色白、深色深蓝），
+  未选中 = 次要文字色。两个状态色都来自 values-night 自动切换的色板，
+  布局通过 @style/Widget.Gallery.SettingsSwitch 引用。
+-->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:color="@color/gallery_brand_on_primary" android:state_checked="true" />
+    <item android:color="@color/gallery_text_secondary" />
+</selector>

@@ -183,8 +183,13 @@ class AlbumsFragment : Fragment(R.layout.fragment_albums) {
         viewLifecycleOwner.lifecycleScope.launch {
             val resolver = requireContext().contentResolver
             lastCommon = MediaQuery.albums(resolver, GalleryContract.CATEGORY_COMMON)
-            // 端侧智能分类：只显示有结果的类别（空库/无结果时整个分区隐藏）
-            lastSmart = MediaQuery.albums(resolver, GalleryContract.CATEGORY_SMART)
+            // 端侧智能分类：只显示有结果的类别（空库/无结果时整个分区隐藏）；
+            // 设置页关闭智能分类后不再查询/显示该分区。
+            lastSmart = if (GallerySettings.isSmartClassifyEnabled(requireContext())) {
+                MediaQuery.albums(resolver, GalleryContract.CATEGORY_SMART)
+            } else {
+                emptyList()
+            }
             // 自建相册：逻辑集合，空相册也要显示（数据层不做空相册过滤）
             lastCustom = MediaQuery.albums(resolver, GalleryContract.CATEGORY_CUSTOM)
             lastMore = MediaQuery.albums(resolver, GalleryContract.CATEGORY_MORE)
@@ -214,6 +219,12 @@ class AlbumsFragment : Fragment(R.layout.fragment_albums) {
             return
         }
         if (view == null || !isAdded) {
+            return
+        }
+        // 开关关闭后扫描可能还有最后一批结果落盘：这里只清空分区，不重新查询。
+        if (!GallerySettings.isSmartClassifyEnabled(requireContext())) {
+            lastSmart = emptyList()
+            submitRows()
             return
         }
         loading = true

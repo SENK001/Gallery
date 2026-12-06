@@ -29,6 +29,7 @@ import com.google.android.material.appbar.MaterialToolbar
 import com.senk.gallery.data.smart.SmartClassifyManager
 import com.senk.gallery.ui.AlbumsFragment
 import com.senk.gallery.ui.BaiduMapSdk
+import com.senk.gallery.ui.GallerySettings
 import com.senk.gallery.ui.PhotosFragment
 import com.senk.gallery.ui.util.MediaManageAccess
 import com.senk.gallery.ui.theme.ThemeUtils
@@ -73,6 +74,9 @@ class MainActivity : AppCompatActivity() {
     /** 照片页是否处于多选态（驱动标题栏/菜单/胶囊导航的形态）。 */
     private var selectionActive = false
 
+    /** 上次见到的「智能分类开关」状态；设置页返回时据此决定启停扫描与刷新相册页。 */
+    private var smartClassifyEnabled = true
+
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) {
@@ -94,6 +98,7 @@ class MainActivity : AppCompatActivity() {
         enableEdgeToEdge()
         SystemBarUtils.applyLightBackgroundAppearance(this, lightBackground = true)
         setContentView(R.layout.activity_main)
+        smartClassifyEnabled = GallerySettings.isSmartClassifyEnabled(this)
         toolbar = findViewById(R.id.toolbar)
         statusBarBg = findViewById(R.id.status_bar_bg)
         scrim = findViewById(R.id.toolbar_scrim)
@@ -411,6 +416,9 @@ class MainActivity : AppCompatActivity() {
     private fun photosFragment(): PhotosFragment? =
         supportFragmentManager.fragments.filterIsInstance<PhotosFragment>().firstOrNull()
 
+    private fun albumsFragment(): AlbumsFragment? =
+        supportFragmentManager.fragments.filterIsInstance<AlbumsFragment>().firstOrNull()
+
     // ==================== 底部导航胶囊动画（进入多选时先下滑隐藏） ====================
 
     /**
@@ -527,7 +535,12 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         // 智能分类只在前台扫描；权限可能在本次会话内才授予，updatePermissionState 会再兜底一次。
-        if (hasMediaPermission()) {
+        // 设置页关闭智能分类后这里不再启动扫描（读 prefs，避免字段在后台期间过期）。
+        val runSmart = GallerySettings.shouldRunSmartClassify(
+            GallerySettings.isSmartClassifyEnabled(this),
+            hasMediaPermission(),
+        )
+        if (runSmart) {
             SmartClassifyManager.start(this)
         }
     }
@@ -544,6 +557,29 @@ class MainActivity : AppCompatActivity() {
             pendingSettingsCheck = false
             updatePermissionState()
         }
+        syncSmartClassifyState()
+    }
+
+    /**
+     * 设置页可能刚改过「智能分类」开关：变化时启停扫描并刷新相册页分区。
+     *
+     * 只在该值真正变化时刷新，避免从查看器/权限设置返回时多做一次相册查询。
+     */
+    private fun syncSmartClassifyState() {
+        val enabled = GallerySettings.isSmartClassifyEnabled(this)
+        if (enabled == smartClassifyEnabled) {
+            return
+        }
+        smartClassifyEnabled = enabled
+        if (enabled) {
+            if (GallerySettings.shouldRunSmartClassify(enabled, hasMediaPermission())) {
+                SmartClassifyManager.start(this)
+            }
+        } else {
+            SmartClassifyManager.pause()
+        }
+        // 分区显示/隐藏立即生效；相册 Fragment 尚未创建时，下次创建会读新值。
+        albumsFragment()?.refresh()
     }
 
     override fun onDestroy() {
@@ -609,8 +645,14 @@ class MainActivity : AppCompatActivity() {
             // SDK 鉴权是异步的，首次逆地理编码会因 authtoken 未就绪返回
             // PERMISSION_UNFINISHED（真机实测）。提前预热可让用户真正打开照片详情时鉴权已完成。
             BaiduMapSdk.ensureInitialized(this)
-            // 端侧智能分类：媒体权限授予后开始/继续增量扫描（MainActivity 只在隐私同意后进入）。
-            SmartClassifyManager.start(this)
+            // 端侧智能分类：媒体权限授予后开始/继续增量扫描；设置页关闭开关时不启动。
+            val runSmart = GallerySettings.shouldRunSmartClassify(
+                GallerySettings.isSmartClassifyEnabled(this),
+                granted,
+            )
+            if (runSmart) {
+                SmartClassifyManager.start(this)
+            }
             refreshFragments()
         }
     }

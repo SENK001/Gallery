@@ -15,6 +15,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.DrawableCompat
 import androidx.core.graphics.drawable.toDrawable
@@ -166,6 +167,10 @@ class MainActivity : AppCompatActivity() {
                     photosFragment()?.toggleSelectAll()
                     true
                 }
+                R.id.action_settings -> {
+                    startActivity(Intent(this, SettingsActivity::class.java))
+                    true
+                }
                 else -> false
             }
         }
@@ -313,13 +318,22 @@ class MainActivity : AppCompatActivity() {
             val icon = toolbar.menu.findItem(id)?.icon ?: continue
             DrawableCompat.setTint(DrawableCompat.wrap(icon.mutate()), color)
         }
+        // 溢出菜单图标（「⋯」）不随菜单项 tint 变化：这里重新着色后赋给 toolbar。
+        // 照片页上划后标题栏是深色遮罩，默认深色溢出图标会看不见。
+        val overflow = AppCompatResources.getDrawable(this, R.drawable.ic_more_vert)?.mutate()
+        if (overflow != null) {
+            val tinted = DrawableCompat.wrap(overflow)
+            DrawableCompat.setTint(tinted, color)
+            toolbar.overflowIcon = tinted
+        }
     }
 
-    /** 菜单项可见性：多选入口只在照片页普通态；全选只在照片页多选态。 */
+    /** 菜单项可见性：多选入口只在照片页普通态；全选只在照片页多选态；设置普通态常驻。 */
     private fun updateMenuVisibility() {
         val menu = toolbar.menu
         menu.findItem(R.id.action_multi_select)?.isVisible =
             !selectionActive && onPhotosPage && hasMediaPermission()
+        menu.findItem(R.id.action_settings)?.isVisible = !selectionActive
         val selectAllItem = menu.findItem(R.id.action_select_all)
         selectAllItem?.isVisible = selectionActive
         if (selectionActive) {

@@ -114,7 +114,7 @@ class PhotosFragment : Fragment(R.layout.fragment_photos) {
         selectionBar.onDeleteClick = { selectionActions.delete(selectedItems()) }
 
         mediaGrid.apply {
-            columns = COLUMNS
+            columns = GallerySettings.gridColumns(requireContext())
             // 空态文案（宫格内部适配器的一行空态项）
             setEmptyText(getString(R.string.gallery_empty))
             // 带格子 View：查看器据此播放「缩略图展开/收回」转场
@@ -143,6 +143,12 @@ class PhotosFragment : Fragment(R.layout.fragment_photos) {
 
         applyInsets(view)
         controller.start(viewLifecycleOwner.lifecycleScope)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 从设置页返回时立即应用新的宫格列数（AppCompat 主题切换会重建 Activity，列数不需要重建）。
+        grid?.columns = GallerySettings.gridColumns(requireContext())
     }
 
     override fun onDestroyView() {
@@ -308,7 +314,6 @@ class PhotosFragment : Fragment(R.layout.fragment_photos) {
 
     companion object {
         const val PAGE_SIZE = 200
-        private const val COLUMNS = 4
 
         /**
          * 底部悬浮胶囊导航「卡片高度 + 下边距」所占的高度（dp）。

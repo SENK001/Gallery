@@ -33,7 +33,6 @@ import com.senk.gallery.ui.selection.SelectionState
 import com.senk.gallery.ui.theme.ThemeUtils
 import com.senk.gallery.ui.util.MediaManageAccess
 import com.senk.gallery.ui.transition.ViewerTransition
-import com.senk.gallery.util.SystemBarUtils
 import kotlinx.coroutines.launch
 
 /**
@@ -93,7 +92,8 @@ class RecentlyDeletedActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_recently_deleted)
-        SystemBarUtils.applyLightBackgroundAppearance(this, lightBackground = true)
+        // 深色模式下根布局底色是 values-night 的深色，系统栏图标必须按实际底色决定明暗。
+        ThemeUtils.applySystemBarAppearance(this, ThemeUtils.surfaceContent(this))
 
         toolbar = findViewById(R.id.trash_toolbar)
         grid = findViewById(R.id.trash_grid)
@@ -191,7 +191,7 @@ class RecentlyDeletedActivity : AppCompatActivity() {
     }
 
     private fun setupGrid() {
-        grid.columns = COLUMNS
+        grid.columns = GallerySettings.gridColumns(this)
         grid.setEmptyText(getString(R.string.trash_empty))
         grid.onItemClickWithView = { item, cellView -> openViewer(item, cellView) }
         grid.onItemLongClick = { item ->
@@ -458,7 +458,6 @@ class RecentlyDeletedActivity : AppCompatActivity() {
 
     companion object {
 
-        private const val COLUMNS = 4
         private const val PAGE_SIZE = 200
 
         /** 未选择任何项时动作按钮的透明度（与 SelectionActionBar 的禁用态一致）。 */

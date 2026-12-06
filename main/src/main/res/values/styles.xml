@@ -76,4 +76,54 @@
         <item name="android:backgroundDimEnabled">false</item>
     </style>
 
+    <!-- ==================== 设置页 ==================== -->
+
+    <!-- 分组标题：次要色，与卡片内的主文案拉开层级 -->
+    <style name="TextAppearance.Gallery.SettingsSection" parent="TextAppearance.Material3.LabelLarge">
+        <item name="android:textColor">@color/gallery_text_secondary</item>
+    </style>
+
+    <!-- 设置行标题（左）与当前值（右） -->
+    <style name="TextAppearance.Gallery.SettingsRowTitle" parent="TextAppearance.Material3.BodyLarge">
+        <item name="android:textColor">@color/gallery_text_primary</item>
+    </style>
+
+    <style name="TextAppearance.Gallery.SettingsRowValue" parent="TextAppearance.Material3.BodyMedium">
+        <item name="android:textColor">@color/gallery_text_secondary</item>
+    </style>
+
+    <!-- 设置分组卡片：圆角、零 elevation，用 sheet 底色与页面内容底色区分 -->
+    <style name="Widget.Gallery.SettingsCard" parent="Widget.Material3.CardView.Filled">
+        <item name="cardBackgroundColor">@color/gallery_surface_sheet</item>
+        <item name="cardCornerRadius">16dp</item>
+        <item name="cardElevation">0dp</item>
+        <item name="strokeWidth">0dp</item>
+    </style>
+
+    <!-- 可点击设置行：整行水波纹 + 最小高度，读屏可聚焦 -->
+    <style name="Widget.Gallery.SettingsRow">
+        <item name="android:background">?attr/selectableItemBackground</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:minHeight">56dp</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingTop">14dp</item>
+        <item name="android:paddingEnd">16dp</item>
+        <item name="android:paddingBottom">14dp</item>
+    </style>
+
+    <!-- 只读设置行（如版本号）：不可点、不显示水波纹 -->
+    <style name="Widget.Gallery.SettingsRow.Static">
+        <item name="android:background">@null</item>
+        <item name="android:clickable">false</item>
+        <item name="android:focusable">false</item>
+    </style>
+
+    <!-- 卡片内行间分隔线 -->
+    <style name="Widget.Gallery.SettingsDivider">
+        <item name="android:background">@color/gallery_divider_on_surface</item>
+    </style>
+
 </resources>

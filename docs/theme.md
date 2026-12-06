@@ -6,7 +6,7 @@
 2. **XML 布局里不写颜色或 `@color/...`**，统一在 `styles.xml` 定义语义 style 挂到控件上；
 3. **Kotlin/Java 取色只走 `ThemeUtils`**，不直接 `ContextCompat.getColor`，更不写字面量（`Color.WHITE` 等）——「有意恒定」的颜色除外（见 §6）。
 
-深/浅色跟随系统（无应用内切换），`values-night` 资源自动生效。校验脚本见 §7。
+深/浅色默认跟随系统；设置页可切换「跟随系统 / 浅色 / 深色」，选择写入 `gallery_settings` 并经 `AppCompatDelegate.setDefaultNightMode` 生效，`values-night` 资源仍按 `uiMode` 自动切换。校验脚本见 §7。
 
 ## 1. 文件清单
 

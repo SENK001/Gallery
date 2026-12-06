@@ -240,7 +240,7 @@ class AlbumDetailActivity : AppCompatActivity() {
     }
 
     private fun setupGrid() {
-        grid.columns = COLUMNS
+        grid.columns = GallerySettings.gridColumns(this)
         grid.setEmptyText(getString(R.string.gallery_empty))
         grid.onItemClickWithView = { item, cellView -> openViewer(item, cellView) }
         grid.onItemLongClick = { item ->
@@ -514,7 +514,6 @@ class AlbumDetailActivity : AppCompatActivity() {
         private const val EXTRA_ALBUM_TYPE = "album_type"
         private const val EXTRA_ALBUM_ID = "album_id"
         private const val PAGE_SIZE = 200
-        private const val COLUMNS = 4
 
         /** 滚动死区：小于它视为「还在顶部」，标题栏保持透明、不显示遮罩。 */
         private const val SCROLL_DEAD_ZONE_PX = 40f

@@ -12,6 +12,7 @@ PrivacyActivity（LAUNCHER，全屏同意页）
               │    └─ index 1  AlbumsFragment（相册，RecyclerView：常用 / 智能分类 / 我的相册 / 更多）
               ├─ 权限覆盖层 permission_view（未授权时代替 pager 显示）
               ├─ 标题栏 toolbar + 状态栏底条 status_bar_bg + 渐变遮罩 toolbar_scrim
+              ├─ 标题栏「⋯」溢出菜单 → SettingsActivity（设置：主题 / 宫格列数 / 隐私 / 关于）
               └─ 底部悬浮胶囊导航 bottom_nav（视口两页共用一个）
 PhotosFragment / AlbumsFragment
     ├─相册点击→ AlbumDetailActivity（同一套 View 宫格，标题为相册名）
@@ -42,7 +43,7 @@ ExternalEntryActivity → ImagePickerActivity（选图，照片/相册双 tab）
 - **全屏页**而不是弹窗；结构对齐系统应用首启同意页：应用标识 + 欢迎说明 + 权限逐条说明 + 「隐私」标识 + 可点政策链接 + 底部「退出 / 同意」。
 - 已同意（`PrivacyPrefs.isAgreed`）→ 直接转 `MainActivity` 并 `finish()`，用户无感知。
 - 「同意」→ `PrivacyPrefs.setAgreed` + 转主界面；「退出」/返回键 → `finishAffinity()`，不进入主界面、不记录同意。
-- 政策正文：统一对话框 `GalleryDialog`（`dialog_privacy_policy` 仅作可滚动内容区），标题/圆角/关闭按钮由组件提供；正文区高约屏高 62%，超长由内部 `ScrollView` 滚动。
+- 政策正文：统一对话框 `GalleryDialog`（`dialog_privacy_policy` 仅作可滚动内容区），标题/圆角/关闭按钮由组件提供；正文区高约屏高 62%，超长由内部 `ScrollView` 滚动。弹窗逻辑抽在 `PrivacyPolicyDialog`，首启页与设置页共用。
 - 同意状态持久化在 `PrivacyPrefs`（`gallery_privacy` SharedPreferences）；`reset()` 仅供调试。**未同意前不初始化任何三方 SDK、不进主界面**（`MainActivity` 是 `exported=false`，无法被外部绕过同意页调起）。
 - 外部调用同样受此闸门约束：`ExternalEntryActivity` 未同意时 Toast 提示并返回 `RESULT_CANCELED`，不读取媒体。
 
@@ -96,9 +97,9 @@ ExternalEntryActivity → ImagePickerActivity（选图，照片/相册双 tab）
 
 ### 4.4 多选与标题栏（`MainActivity`）
 
-- 标题栏菜单（`menu_main.xml`）：普通态 `[多选]`（`ic_multi_select`）；多选态 `[全选]`（`ic_select_all`，全部已选时文案/无障碍描述切为 **取消全选**）。点击分别调 `PhotosFragment.enterSelectionMode()` / `toggleSelectAll()`。
+- 标题栏菜单（`menu_main.xml`）：普通态 `[多选]`（`ic_multi_select`）+ 溢出菜单 `[设置]`（`action_settings`）；多选态 `[全选]`（`ic_select_all`，全部已选时文案/无障碍描述切为 **取消全选**）。点击分别调 `PhotosFragment.enterSelectionMode()` / `toggleSelectAll()`；设置入口在多选态隐藏。
 - 多选态：标题 =「已选择 N 项」、导航图标 = 关闭（点击退出）、隐藏底部胶囊导航；返回键优先退出多选；退出后恢复应用标题与胶囊导航。照片页进入多选时**胶囊导航先下滑隐藏，隐藏完成后才播放多选菜单「圆 → 胶囊」展开动画**（`MainActivity.hideBottomNavAnimated` → `PhotosFragment.showSelectionActionBarAnimated`）；退出时顺序相反（菜单收缩完成后 `showBottomNavAnimated` 滑入导航）。
-- 菜单/标题/导航图标的颜色跟随 4.3 的三态。
+- 菜单/标题/导航图标的颜色跟随 4.3 的三态；**溢出菜单图标（`ic_more_vert`）不在菜单项 icon 循环里**，由 `applyMenuIconTint` 重新着色后赋给 `toolbar.overflowIcon`，否则照片页上划后深色图标会压进深色遮罩里看不见。
 
 ### 4.5 宫格回调与 Fragment 懒创建
 
@@ -373,3 +374,16 @@ ExternalEntryActivity → ImagePickerActivity（选图，照片/相册双 tab）
 - 外部大图模式不提供收藏/详情，只做浏览、分享与视频播放；`file://` 受 Android 7+ 跨应用限制。
 - 收藏保存在应用内自建库：系统相册不显示、旧系统收藏不导入、卸载/清数据后丢失；多选「全选」会先加载全部条目再选中（覆盖整个数据源）；「添加到相机/文件夹相册」是复制（会产生重复文件），自建相册是逻辑集合（不复制）。
 - 智能分类只对照片、只在应用前台扫描；首次大库需要数分钟（分类卡片按批出现）；准确率取决于端侧模型；类别计数在下一次扫描清理前可能短暂偏大；没有手动纠正/反馈入口。
+
+## 18. 设置页（`SettingsActivity`）
+
+- **入口**：主界面标题栏「⋯」溢出菜单「设置」（照片页 / 相册页普通态可见，多选态隐藏）。`SettingsActivity` 为 `main` 模块的应用级页面，`exported=false`。
+- **结构**：不透明 `MaterialToolbar`（返回 + 标题「设置」）+ `ScrollView`，内容分三组卡片：
+  - **显示**：主题（跟随系统 / 浅色 / 深色）、宫格列数（3 / 4 / 5）、智能分类开关；
+  - **隐私**：用户协议与隐私政策（`PrivacyPolicyDialog`）、权限管理（跳系统应用详情）；
+  - **关于**：版本号（`versionName`）。
+- **主题**：选择写入 `GallerySettings`（`gallery_settings` 的 `theme_mode`），并调用 `AppCompatDelegate.setDefaultNightMode`；已启动的 Activity 会被重建，设置页重建后重新渲染摘要。冷启动由 `GalleryApp.onCreate()` 应用已保存主题；默认「跟随系统」保持改动前行为。
+- **宫格列数**：写入 `grid_columns`，默认 4、非法值回退 4。`PhotosFragment` 在 `onResume` 应用（从设置页返回立即生效）；`AlbumDetailActivity` / `RecentlyDeletedActivity` / `ImagePickerActivity` 在创建宫格时读取。
+- **智能分类开关**：写入 `smart_classify_enabled`（默认开）。关闭后相册页不显示「智能分类」分区、不启动新的端侧扫描（已在跑的扫描暂停），已产生的分类结果保留；重新打开后恢复分区并按增量继续扫描。
+- **隐私政策**：复用首启同意页的 `PrivacyPolicyDialog`，正文区高约屏高 62%，内部滚动。
+- **系统栏**：设置页、隐私页、最近删除页按实际底色（`ThemeUtils.surfaceContent/surfaceChrome`）设置状态栏/导航栏图标明暗；地图页深色限制见 [backlog](backlog.md)。

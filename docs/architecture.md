@@ -28,7 +28,7 @@ main (:main, 应用壳)                        namespace com.senk.gallery
 
 | 模块 | 职责 | 关键内容 |
 |---|---|---|
-| `main` | 应用壳、打包入口、**唯一外部入口** | `PrivacyActivity`（LAUNCHER）、`MainActivity`（exported=false）、`ExternalEntryActivity`（exported=true，外部选图/大图路由）、`MainPagerAdapter`、`GalleryApp`、权限流程、底部胶囊导航、AK/签名的 `build.gradle` 注入；`src/debug` 有外部调用测试壳 `ExternalClientDebugActivity`（release 不含） |
+| `main` | 应用壳、打包入口、**唯一外部入口** | `PrivacyActivity`（LAUNCHER）、`MainActivity`（exported=false）、`SettingsActivity`（设置页：主题 / 宫格列数 / 隐私 / 关于）、`ExternalEntryActivity`（exported=true，外部选图/大图路由）、`MainPagerAdapter`、`GalleryApp`、`PrivacyPolicyDialog`、权限流程、底部胶囊导航、AK/签名的 `build.gradle` 注入；`src/debug` 有外部调用测试壳 `ExternalClientDebugActivity`（release 不含） |
 | `main-ui` | 全部业务界面与 GL 组件 | `PhotosFragment` / `AlbumsFragment` / `AlbumDetailActivity` / `ViewerActivity` / `VideoPlayerActivity` / `PhotoMapActivity`；`ui/grid/*`（View 宫格、分页、缩略图缓存）、`ui/selection/*`（多选状态与动作）、`ui/picker/ImagePickerActivity`（选图页）、`ui/addto/AddToAlbumActivity`（添加到目标选择）；`ui/gl/*`（查看器/视频自绘）；主题（`ThemeUtils`、`values*/styles.xml`）、`BaiduMapSdk` 等地图支撑 |
 | `core-data` | 数据层（见 [数据层](data-layer.md)） | `GalleryProvider`（Manifest 注册，exported=false）、`GalleryContract`、`MediaStoreFetcher`、`AlbumResolver`、`ExifFetcher`、`XmpParser`、`GalleryCursorReader`、`CustomAlbumStore`（自建相册持久化）、`FavoriteStore` + `FavoriteDb`（自建收藏库，**SQLite**）、`SmartClassifyStore` + `SmartClassifyDb`（智能分类结果，**SQLite**）、`SmartClassifyManager`（端侧模型扫描）、`MediaWriter`（复制写入）、`ExternalMediaProvider`（选图结果代理）；entity/pojo |
 | `common-util` | 无业务依赖的小工具 | `BitmapUtils`、`DisplayUtils`、`DateFormats`、`FileSizeUtils`、`CoordConverter`、`SystemBarUtils` |
@@ -38,7 +38,7 @@ main (:main, 应用壳)                        namespace com.senk.gallery
 
 各模块 Manifest 要点：
 
-- `main`：`PrivacyActivity` 为 LAUNCHER 且 `exported=true`；`MainActivity` `exported=false`（杜绝绕过同意页直接调起）；`ExternalEntryActivity` `exported=true`，`PICK_IMAGE` 与 `VIEW_IMAGE` **分成两个 intent-filter**（后者声明 `content`/`file` scheme + host + mimeType，见 §7）；媒体/位置权限声明（`READ_MEDIA_IMAGES`、`READ_MEDIA_VIDEO`、`READ_MEDIA_VISUAL_USER_SELECTED`、`ACCESS_MEDIA_LOCATION`）与百度 AK 的 `meta-data`。
+- `main`：`PrivacyActivity` 为 LAUNCHER 且 `exported=true`；`MainActivity` `exported=false`（杜绝绕过同意页直接调起）；`SettingsActivity` `exported=false`（只从标题栏溢出菜单进入）；`ExternalEntryActivity` `exported=true`，`PICK_IMAGE` 与 `VIEW_IMAGE` **分成两个 intent-filter**（后者声明 `content`/`file` scheme + host + mimeType，见 §7）；媒体/位置权限声明（`READ_MEDIA_IMAGES`、`READ_MEDIA_VIDEO`、`READ_MEDIA_VISUAL_USER_SELECTED`、`ACCESS_MEDIA_LOCATION`）与百度 AK 的 `meta-data`。
 - `main-ui`：各 Activity 均 `exported=false`（`ImagePickerActivity` / `AddToAlbumActivity` 由外部路由或内部调用启动）；`VideoPlayerActivity` 与选图/添加到页声明 `configChanges`；`<queries>` 声明高德/百度/腾讯/Google 地图包名（供导航检测）。
 - `core-data`：`GalleryProvider`（`authorities=com.senk.gallery.data.provider`，`exported=false`）；`ExternalMediaProvider`（`authorities=com.senk.gallery.external`，`exported=false` + `grantUriPermissions=true`，只允许拿到临时授权的调用方按 id 读取单条媒体）。
 
@@ -83,6 +83,7 @@ PrivacyActivity（LAUNCHER，首启同意页，全屏页）
                 │   ├─ PhotosFragment   照片页：View 宫格（铺满式）+ 多选动作栏
                 │   └─ AlbumsFragment   相册页：常用 / 智能分类 / 我的相册 / 更多
                 ├─ 底部悬浮胶囊导航（MaterialCardView，覆盖层）
+                ├─ SettingsActivity  设置（标题栏「⋯」溢出菜单进入：主题 / 宫格列数 / 隐私 / 关于）
                 ├─ RecentlyDeletedActivity  最近删除（回收站：恢复 / 彻底删除 / 清空）
                 ├─ AlbumDetailActivity  相册内容（同一套 View 宫格 + 多选）
                 │     └→ ViewerActivity（GL 查看器）
@@ -105,7 +106,7 @@ PhotosFragment / AlbumDetailActivity 多选动作栏
 - `ViewerActivity` 的左右翻页以「进入时的相册内容列表」为数据源，翻到边界即止；外部大图模式用调用方传入的 URI 列表，不查询媒体库。
 - `VideoPlayerActivity` 可被查看器的视频条目打开；播放器内无「下一个视频」概念。
 - `PhotoMapActivity` 只能从查看器详情面板的地图卡片进入（EXIF 含定位时）。
-- 权限流程与隐私同意状态见 [界面与交互](ui-guide.md)；隐私同意状态由 `PrivacyPrefs`（`main-ui`）在进程内缓存并持久化到 SharedPreferences。
+- 权限流程与隐私同意状态见 [界面与交互](ui-guide.md)；隐私同意状态由 `PrivacyPrefs`（`main-ui`）在进程内缓存并持久化到 SharedPreferences。应用设置（主题模式、宫格列数）由 `GallerySettings`（`main-ui`）持久化到 `gallery_settings`；主题经 `AppCompatDelegate` 生效，宫格列数由各宫格宿主读取，见 [界面与交互 §18](ui-guide.md)。
 
 ## 5. GL 自绘的范围
 
